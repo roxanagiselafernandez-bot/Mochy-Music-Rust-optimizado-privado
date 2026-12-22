@@ -86,6 +86,7 @@ fn open_on(device: &cpal::Device, shared: Arc<Shared>, make_ring: &mut impl FnMu
     let mut level = 0.0f32;
     let mut gain = 1.0f32;
     let mut equalizer = super::eq::Equalizer::new(rate, channels);
+    let mut effects = super::fx::Effects::new(rate, channels);
     // frames taken out of the ring since it was made, played or dropped, matching the decoder's count of frames put in
     let mut consumed: u64 = 0;
 
@@ -127,6 +128,7 @@ fn open_on(device: &cpal::Device, shared: Arc<Shared>, make_ring: &mut impl FnMu
             chunk.commit_all();
         }
         equalizer.process(&shared.eq, &mut out[..n]);
+        effects.process(&shared.fx, &mut out[..n]);
         out[n..].fill(0.0);
         gain = target_gain;
         let taken = (n / ch) as u64;

@@ -2,6 +2,7 @@
 
 mod decode;
 pub mod eq;
+pub mod fx;
 mod output;
 pub mod stream;
 
@@ -87,6 +88,7 @@ pub(crate) struct Shared {
     pub error: Mutex<Option<String>>,
     pub decoded: Mutex<DecodedMeta>,
     pub eq: eq::EqControl,
+    pub fx: fx::FxControl,
 }
 
 impl Default for Shared {
@@ -107,6 +109,7 @@ impl Default for Shared {
             error: Mutex::new(None),
             decoded: Mutex::new(DecodedMeta::default()),
             eq: eq::EqControl::default(),
+            fx: fx::FxControl::default(),
         }
     }
 }
@@ -293,6 +296,11 @@ impl Player {
     }
 
     // the equalizer takes effect within one audio callback, with no gap in the sound
+    // reverb and 8d, picked up by the speaker the same way the equalizer is
+    pub fn set_fx(&self, settings: fx::FxSettings) {
+        self.shared.fx.set(settings);
+    }
+
     pub fn set_eq(&mut self, settings: eq::EqSettings) {
         self.eq = settings.clone();
         self.shared.eq.set(settings);

@@ -1,5 +1,6 @@
 // the sheet every menu shares, the phone's song menu look (YouTubeSongMenu.kt), big cards up top and groups of rows under, rising from the button or pointer that opened it
 
+use mochy_core::library::smart::is_smart;
 use super::settings_prefs::{animated_covers_enabled, blur_enabled, canvas_high_quality, pref_bool, set_pref, yt_video_enabled};
 use super::Shell;
 use crate::backend::{CollectionId, PlaylistEdit, LOCAL_LIKED_ID};
@@ -91,6 +92,7 @@ enum Then {
     Radio,
     AddTo(String, String),
     NewPlaylist,
+    Download,
 }
 
 // whose songs a sheet is waiting on
@@ -198,7 +200,7 @@ pub(super) fn open_item(shell: &mut Shell, item: YTItem, anchor: Id, at: Option<
 // a song in an open album or playlist, and in one of yours it can be taken out from here
 pub(super) fn open_listed(shell: &mut Shell, song: SongItem, list: &CollectionId, anchor: Id, at: Option<(f32, f32)>) {
     let playlist = match list {
-        CollectionId::Playlist(pid) if own_playlist(shell, pid) == Some(true) => Some(pid.clone()),
+        CollectionId::Playlist(pid) if is_yours(shell, pid) => Some(pid.clone()),
         _ => None,
     };
     open(shell, Target::Song { song, playlist, queued: None }, anchor, at);
@@ -209,9 +211,9 @@ pub(super) fn open_queued(shell: &mut Shell, song: SongItem, spot: usize, anchor
     open(shell, Target::Song { song, playlist: None, queued: Some(spot) }, anchor, at);
 }
 
-// one of the playlists made on this computer, the ones you can change
+// one of the playlists made on this computer whose songs you pick, so not a smart one that fills itself
 pub(super) fn is_yours(shell: &Shell, playlist_id: &str) -> bool {
-    own_playlist(shell, playlist_id) == Some(true)
+    own_playlist(shell, playlist_id) == Some(true) && !is_smart(playlist_id)
 }
 
 // whether a playlist lives here, and if so whether it can be changed
@@ -227,7 +229,7 @@ fn own_playlist(shell: &Shell, playlist_id: &str) -> Option<bool> {
 // the cards and groups of rows each kind of sheet shows, in the phone's order
 fn layout(shell: &Shell, target: &Target) -> ([Item; 2], Vec<Vec<Item>>) {
     let play = [Item(Act::Play, "play", "Play"), Item(Act::Shuffle, "shuffle", "Shuffle")];
-    let lists = [Item(Act::PlayNext, "playlistPlay", "Play next"), Item(Act::AddToQueue, "queueMusic", "Add to queue"), Item(Act::AddToPlaylist, "playlistAdd", "Add to a playlist")];
+    let lists = [Item(Act::PlayNext, "playlistPlay", "Play next"), Item(Act::AddToQueue, "queueMusic", "Add to queue"), Item(Act::AddToPlaylist, "playlistAdd", "Add to a playlist"), Item(Act::Download, "download", "Download")];
     match target {
         Target::Song { song, playlist, queued } => {
             let from_player = shell.sheet.anchor == id("fp-more");
@@ -403,8 +405,9 @@ fn action_clicks(shell: &mut Shell, ui: &Ui, target: Target) {
                 shell.toast("Copying from the phone...".into());
             }
             Some("local") => shell.toast("This song is already on this computer.".into()),
-            _ => shell.toast("Downloads aren't available on desktop yet.".into()),
+            _ => shell.backend.download(vec![song.clone()]),
         },
+        (Act::Download, _) => with_songs(shell, &target, Then::Download),
         (Act::PlayNext, Target::Song { song, .. }) => {
             let again = shell.current.as_ref().is_some_and(|c| c.id == song.id);
             shell.play_next(song.clone());
@@ -505,7 +508,7 @@ fn writable_playlists(shell: &Shell, target: &Target) -> Vec<(String, String)> {
         _ => None,
     };
     let Some(snap) = shell.library.snapshot() else { return Vec::new() };
-    snap.playlists.iter().filter(|p| p.device_id.is_none() && Some(p.id.as_str()) != skip).map(|p| (p.id.clone(), p.name.clone())).collect()
+    snap.playlists.iter().filter(|p| p.device_id.is_none() && !is_smart(&p.id) && Some(p.id.as_str()) != skip).map(|p| (p.id.clone(), p.name.clone())).collect()
 }
 
 fn share(shell: &mut Shell, target: &Target) {
@@ -595,6 +598,7 @@ fn finish(shell: &mut Shell, songs: Vec<SongItem>, then: Then) {
         }
         Then::AddTo(playlist_id, name) => shell.backend.playlist(PlaylistEdit::AddAll { songs, playlist_id, name }),
         Then::NewPlaylist => super::playlist_form::open_new(shell, songs),
+        Then::Download => shell.backend.download(songs),
     }
 }
 

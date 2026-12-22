@@ -1,6 +1,7 @@
 // typed access to AppSettings and its shared prefs json, so saved settings keep the same shape they always had
 
 use crate::audio::eq::{Band, BandKind, EqSettings};
+use crate::audio::fx::FxSettings;
 use crate::gfx::BlurQuality;
 use mochy_core::library::AppSettings;
 use serde_json::{json, Value};
@@ -111,6 +112,7 @@ pub(crate) const SEARCH_INDEX: &[SearchEntry] = &[
     SearchEntry { title: "Keep shuffle on", keywords: "persistent shuffle", cat: Category::Playback, sub: None },
     SearchEntry { title: "Skip silence", keywords: "trim quiet", cat: Category::Playback, sub: None },
     SearchEntry { title: "Autoplay", keywords: "endless radio infinite continue", cat: Category::Playback, sub: None },
+    SearchEntry { title: "Space & 8D", keywords: "reverb room hall 8d spatial spin audio lab effects", cat: Category::AudioLab, sub: Some("space") },
     SearchEntry { title: "Crossfade", keywords: "transition gapless fade blend mix audio lab", cat: Category::AudioLab, sub: Some("transition") },
     SearchEntry { title: "Lyrics source", keywords: "provider auto apple musixmatch lrclib", cat: Category::NowPlaying, sub: None },
     SearchEntry { title: "Player style", keywords: "square cover edge full player look lyrics fade", cat: Category::NowPlaying, sub: None },
@@ -171,6 +173,42 @@ pub(crate) const EQ_PRESETS: &[EqPreset] = &[
     EqPreset { id: "vshape", name: "V-Shape", gains: [4.5, 1.5, -2.5, -1.0, 2.5, 4.5] },
     EqPreset { id: "late", name: "Late Night", gains: [-3.5, 1.0, 2.0, 1.5, -1.0, -3.0] },
 ];
+
+// the audio lab's space presets: reverb, room size, 8d depth and turns per second
+#[derive(Clone, Copy)]
+pub(crate) struct FxPreset {
+    pub id: &'static str,
+    pub name: &'static str,
+    pub fx: FxSettings,
+}
+
+const fn fx(reverb: f32, room: f32, spin: f32, spin_hz: f32) -> FxSettings {
+    FxSettings { reverb, room, spin, spin_hz }
+}
+
+pub(crate) const FX_PRESETS: &[FxPreset] = &[
+    FxPreset { id: "off", name: "Off", fx: fx(0.0, 0.5, 0.0, 0.12) },
+    FxPreset { id: "room", name: "Room", fx: fx(0.25, 0.35, 0.0, 0.12) },
+    FxPreset { id: "hall", name: "Concert hall", fx: fx(0.45, 0.85, 0.0, 0.12) },
+    FxPreset { id: "8d", name: "8D", fx: fx(0.15, 0.6, 0.85, 0.12) },
+    FxPreset { id: "8dhall", name: "8D hall", fx: fx(0.4, 0.85, 0.9, 0.1) },
+];
+
+const FX_KEYS: [&str; 4] = ["reverb", "room", "spin", "speed"];
+
+pub(crate) fn build_fx_settings(settings: &AppSettings) -> FxSettings {
+    let off = FX_PRESETS[0].fx;
+    let get = |key: &str, default: f32| pref_f32(settings, &["audioLab", "fx", key], default);
+    FxSettings { reverb: get("reverb", off.reverb), room: get("room", off.room), spin: get("spin", off.spin), spin_hz: get("speed", off.spin_hz) }
+}
+
+pub(crate) fn set_fx(settings: &mut AppSettings, fx: FxSettings, preset_id: &str) {
+    let values = [fx.reverb, fx.room, fx.spin, fx.spin_hz];
+    for (key, value) in FX_KEYS.iter().zip(values) {
+        set_pref(settings, &["audioLab", "fx", key], json!((value * 1000.0).round() / 1000.0));
+    }
+    set_pref(settings, &["audioLab", "fx", "presetId"], json!(preset_id));
+}
 
 pub(crate) fn pref_bool(settings: &AppSettings, path: &[&str], default: bool) -> bool {
     dig(&settings.prefs, path).and_then(Value::as_bool).unwrap_or(default)
@@ -475,6 +513,15 @@ mod tests {
         assert!(search_matches("onboarding").iter().any(|e| e.cat == Category::Experimental));
         assert!(search_matches("descriptions").is_empty());
         assert!(search_matches("한글").iter().any(|e| e.cat == Category::NowPlaying));
+    }
+
+    #[test]
+    fn fx_presets_save_and_read_back() {
+        let mut s = AppSettings::default();
+        assert_eq!(build_fx_settings(&s), FX_PRESETS[0].fx);
+        set_fx(&mut s, FX_PRESETS[4].fx, FX_PRESETS[4].id);
+        assert_eq!(build_fx_settings(&s), FX_PRESETS[4].fx);
+        assert_eq!(pref_str(&s, &["audioLab", "fx", "presetId"], ""), "8dhall");
     }
 
     #[test]

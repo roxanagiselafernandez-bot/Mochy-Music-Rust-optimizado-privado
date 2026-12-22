@@ -8,6 +8,7 @@ use mochy_core::modules::{self, Module};
 use mochy_core::profiles::{self, Check, Registry};
 use mochy_core::updater::{self, Prepared, Release};
 use mochy_core::link::{DeviceView, LinkHub, LinkStateView, PairingView, PlayerMirror};
+use mochy_core::downloads::{self, Downloads};
 use mochy_core::local::LocalMusic;
 use mochy_core::lyrics::models::{Lyrics, LyricsProvider, LyricsQuery};
 use mochy_core::lyrics::service::LyricsService;
@@ -96,6 +97,19 @@ pub struct StorageStats {
     pub covers_bytes: u64,
 }
 
+// a playlist from another service: a csv the user exported, or a public spotify link
+pub enum ImportFrom {
+    Csv,
+    Spotify(String),
+}
+
+pub enum ImportOutcome {
+    // the file picker was closed without a file
+    Cancelled,
+    Failed(String),
+    Done(mochy_core::import::ImportReport),
+}
+
 pub enum Reply {
     // the queue, song and second left playing last time, sent once at startup
     Session(Option<PlayerSession>),
@@ -121,6 +135,12 @@ pub enum Reply {
     Settings(AppSettings),
     Storage(StorageStats),
     Toast(String),
+    // the stats page's numbers
+    Stats(mochy_core::library::stats::ListeningStats),
+    // how many songs are saved for offline, waiting, or failed
+    Downloads(mochy_core::downloads::Summary),
+    // how bringing in a playlist from another service went, for the import sheet
+    PlaylistImport(ImportOutcome),
     // every speaker this computer has, for the device output page
     Outputs(Vec<crate::audio::OutputChoice>),
     Integration(IntegrationNews),
@@ -199,6 +219,8 @@ pub enum PlaylistEdit {
     // songs into one of yours, one from a song's sheet or a whole album or playlist
     AddAll { songs: Vec<SongItem>, playlist_id: String, name: String },
     Remove { song_id: String, playlist_id: String },
+    // a playlist of rules that fills itself from the library
+    CreateSmart { name: String, rules: Vec<mochy_core::library::smart::Rule> },
     // a song dragged onto another's spot in one of yours
     Move { playlist_id: String, song_id: String, onto: String },
     // a new playlist of yours, with its cover and the songs it was made for already in it
@@ -281,6 +303,14 @@ enum Request {
     ClearCache,
     ExportUserData,
     ImportUserData,
+    ExportPlaylistsM3u,
+    Download(Vec<SongItem>),
+    RetryDownloads,
+    DownloadsSummary,
+    ExportAudioPresets,
+    ImportAudioPresets,
+    ImportPlaylist(ImportFrom),
+    Stats,
     PickMusicFolder,
     PickLocalFiles,
     ScanOsLocal,
@@ -370,6 +400,9 @@ impl Backend {
                     let link = LinkHub::new(library.clone(), local.clone());
                     // caps concurrent cover decodes so startup shelves never pile up dozens of decoded bitmaps in ram
                     let image_gate = Arc::new(tokio::sync::Semaphore::new(4));
+                    let downloads = Arc::new(tokio::sync::Mutex::new(Downloads::load(&library.data_dir())));
+                    let downloads_ready = Arc::new(tokio::sync::Notify::new());
+                    tokio::spawn(download_worker(innertube.clone(), downloads.clone(), downloads_ready.clone(), outgoing.clone(), wake.clone()));
                     // caps concurrent mood category cover prefetches to avoid YouTube rate-limiting
                     let mood_gate = Arc::new(tokio::sync::Semaphore::new(3));
 
@@ -502,6 +535,7 @@ impl Backend {
                         let image_gate = image_gate.clone();
                         let mood_gate = mood_gate.clone();
                         let mcp_host = mcp_host.clone();
+                        let (downloads, downloads_ready) = (downloads.clone(), downloads_ready.clone());
                         let (innertube, lyrics, library, local, link, outgoing, lib_outgoing, link_outgoing, wake) = (
                             innertube.clone(),
                             lyrics.clone(),
@@ -610,6 +644,12 @@ impl Backend {
                                     // a module that plays songs gets the first go, and youtube plays what none of them have
                                     let sources: Vec<Module> = mods.read().await.iter().filter(|m| m.enabled && m.plays_songs()).cloned().collect();
                                     let mut result = linked_or_local(&link, &local, &song).await;
+                                    if result.is_none() {
+                                        result = downloads.lock().await.file_of(&song_id).map(|file| {
+                                            crate::diag::log(&format!("playing {song_id} from its download"));
+                                            play_downloaded(&song, file)
+                                        });
+                                    }
                                     if song.source.is_none() {
                                         for module in &sources {
                                             if let Some(found) = modules::find_stream(&innertube.http, module, &track_of(&song)).await {
@@ -720,6 +760,10 @@ impl Backend {
                                             };
                                             trouble.or_else(|| Some(format!("Made \u{201c}{name}\u{201d}.")))
                                         }
+                                        PlaylistEdit::CreateSmart { name, rules } => {
+                                            library.create_smart_playlist(name.clone(), rules).await;
+                                            Some(format!("Made \u{201c}{name}\u{201d}. It fills itself from your library."))
+                                        }
                                         PlaylistEdit::Delete(id) => {
                                             library.delete_playlist(&id).await;
                                             Some("Playlist deleted.".to_string())
@@ -748,6 +792,10 @@ impl Backend {
                                 }
                                 Request::RecordPlay { song, at } => {
                                     library.record_play(song, at).await;
+                                    // smart playlists that count plays change with every one
+                                    if lib_outgoing.send(LibraryReply::Snapshot(library.snapshot().await)).is_ok() {
+                                        wake();
+                                    }
                                     None
                                 }
                                 Request::CheckpointListen(pending) => {
@@ -794,6 +842,33 @@ impl Backend {
                                 }
                                 Request::ImportUserData => {
                                     import_user_data(&library, &outgoing, &lib_outgoing, &wake).await;
+                                    None
+                                }
+                                Request::Download(songs) => {
+                                    let added = downloads.lock().await.enqueue(&songs);
+                                    downloads_ready.notify_one();
+                                    let _ = outgoing.send(Reply::Downloads(downloads.lock().await.summary()));
+                                    Some(Reply::Toast(match added {
+                                        0 => "Already downloaded.".into(),
+                                        1 => "Downloading 1 song.".into(),
+                                        n => format!("Downloading {n} songs."),
+                                    }))
+                                }
+                                Request::RetryDownloads => {
+                                    downloads.lock().await.retry_failed();
+                                    downloads_ready.notify_one();
+                                    Some(Reply::Downloads(downloads.lock().await.summary()))
+                                }
+                                Request::DownloadsSummary => Some(Reply::Downloads(downloads.lock().await.summary())),
+                                Request::ExportPlaylistsM3u => Some(Reply::Toast(export_m3u(&library, &local).await)),
+                                Request::ExportAudioPresets => export_audio_presets(&library).await.map(Reply::Toast),
+                                Request::ImportAudioPresets => {
+                                    import_audio_presets(&library, &outgoing, &wake).await;
+                                    None
+                                }
+                                Request::Stats => Some(Reply::Stats(library.stats().await)),
+                                Request::ImportPlaylist(from) => {
+                                    import_playlist(&library, &innertube, from, &outgoing, &lib_outgoing, &wake).await;
                                     None
                                 }
                                 Request::LocalTracks => Some(Reply::LocalTracks { tracks: local.all().await, scanning: false }),
@@ -1425,6 +1500,39 @@ impl Backend {
         let _ = self.requests.send(Request::ImportUserData);
     }
 
+    pub fn download(&self, songs: Vec<SongItem>) {
+        let _ = self.requests.send(Request::Download(songs));
+    }
+
+    pub fn retry_downloads(&self) {
+        let _ = self.requests.send(Request::RetryDownloads);
+    }
+
+    pub fn downloads_summary(&self) {
+        let _ = self.requests.send(Request::DownloadsSummary);
+    }
+
+    pub fn export_playlists_m3u(&self) {
+        let _ = self.requests.send(Request::ExportPlaylistsM3u);
+    }
+
+    pub fn export_audio_presets(&self) {
+        let _ = self.requests.send(Request::ExportAudioPresets);
+    }
+
+    pub fn import_audio_presets(&self) {
+        let _ = self.requests.send(Request::ImportAudioPresets);
+    }
+
+    /// a playlist from a csv (exportify, soundiiz, anything with title + artist columns) or a spotify link
+    pub fn import_playlist(&self, from: ImportFrom) {
+        let _ = self.requests.send(Request::ImportPlaylist(from));
+    }
+
+    pub fn stats(&self) {
+        let _ = self.requests.send(Request::Stats);
+    }
+
     pub fn pick_music_folder(&self) {
         let _ = self.requests.send(Request::PickMusicFolder);
     }
@@ -1852,6 +1960,94 @@ async fn import_user_data(library: &Library, out: &mpsc::Sender<Reply>, lib_out:
     }
 }
 
+// every playlist, smart ones too, as one .m3u file each in a folder the person picks
+async fn export_m3u(library: &Library, local: &LocalMusic) -> String {
+    let Some(folder) = crate::system::pick_folder("Export playlists to a folder").await else {
+        return "Export cancelled.".into();
+    };
+    let paths: std::collections::HashMap<String, String> = local.all().await.into_iter().map(|t| (t.id, t.path)).collect();
+    let mut used = std::collections::HashSet::new();
+    let (mut written, mut failed) = (0, 0);
+    for p in library.snapshot().await.playlists {
+        let Some((name, _, _, songs)) = library.playlist_songs(&p.id).await else { continue };
+        let mut file = mochy_core::library::m3u::file_name(&name);
+        let mut n = 2;
+        while !used.insert(file.to_lowercase()) {
+            file = mochy_core::library::m3u::file_name(&format!("{name} ({n})"));
+            n += 1;
+        }
+        let body = mochy_core::library::m3u::to_m3u(&songs, |id| paths.get(id).cloned());
+        match std::fs::write(folder.join(&file), body) {
+            Ok(()) => written += 1,
+            Err(_) => failed += 1,
+        }
+    }
+    match (written, failed) {
+        (0, 0) => "There are no playlists to export.".into(),
+        (w, 0) => format!("Exported {w} playlists."),
+        (w, f) => format!("Exported {w} playlists, {f} couldn't be written."),
+    }
+}
+
+async fn export_audio_presets(library: &Library) -> Option<String> {
+    let file = crate::system::save_file("Export audio presets", "mochy-audio-presets.json", "JSON", &["json"]).await?;
+    let body = mochy_core::library::presets::export(&library.get_settings().await.prefs);
+    Some(match std::fs::write(&file, body) {
+        Ok(()) => "Exported your audio presets.".into(),
+        Err(_) => "Couldn't write the presets file.".into(),
+    })
+}
+
+async fn import_audio_presets(library: &Library, out: &mpsc::Sender<Reply>, wake: &Wake) {
+    let Some(file) = crate::system::pick_file("Import audio presets", "JSON", &["json"]).await else { return };
+    let mut settings = library.get_settings().await;
+    let msg = match std::fs::read_to_string(&file) {
+        Ok(raw) => match mochy_core::library::presets::import(&mut settings.prefs, &raw) {
+            Ok(()) => {
+                let _ = out.send(Reply::Settings(library.update_settings(settings).await));
+                "Imported your audio presets.".to_string()
+            }
+            Err(e) => e,
+        },
+        Err(_) => "Couldn't read that file.".into(),
+    };
+    if out.send(Reply::Toast(msg)).is_ok() {
+        wake();
+    }
+}
+// bringing a playlist in from another service: match every song, write the playlist, hand the report to the sheet
+async fn import_playlist(
+    library: &Library,
+    innertube: &InnerTube,
+    from: ImportFrom,
+    out: &mpsc::Sender<Reply>,
+    lib_out: &mpsc::Sender<LibraryReply>,
+    wake: &Wake,
+) {
+    use mochy_core::import::apply;
+    let result = match from {
+        ImportFrom::Csv => match crate::system::pick_file("Import a playlist (CSV)", "CSV", &["csv", "txt"]).await {
+            Some(file) => apply::from_csv(library, innertube, &file).await,
+            None => {
+                let _ = out.send(Reply::PlaylistImport(ImportOutcome::Cancelled));
+                wake();
+                return;
+            }
+        },
+        ImportFrom::Spotify(url) => apply::from_spotify(library, innertube, &url).await,
+    };
+    let outcome = match result {
+        Ok(report) => {
+            let _ = lib_out.send(LibraryReply::Snapshot(library.snapshot().await));
+            ImportOutcome::Done(report)
+        }
+        Err(e) => ImportOutcome::Failed(e),
+    };
+    if out.send(Reply::PlaylistImport(outcome)).is_ok() {
+        wake();
+    }
+}
+
 pub fn format_bytes(bytes: u64) -> String {
     const KB: f64 = 1024.0;
     const MB: f64 = KB * 1024.0;
@@ -1908,6 +2104,43 @@ async fn linked_or_local(link: &Arc<LinkHub>, local: &LocalMusic, song: &SongIte
         device: None,
     };
     Some(Ok(Playable { buffer, duration, loudness_db: None, meta }))
+}
+
+// a song saved for offline plays from its file and never asks youtube
+fn play_downloaded(song: &SongItem, file: PathBuf) -> Result<Playable, String> {
+    let codec = match file.extension().and_then(|e| e.to_str()) {
+        Some("m4a") => "AAC",
+        _ => "Opus",
+    };
+    let buffer = StreamBuffer::from_file(file).ok_or("Couldn't open the downloaded file.")?;
+    let meta = StreamMeta { provider: "Downloaded".into(), codec: codec.into(), file_size: Some(buffer.len()), media_id: song.id.clone(), ..StreamMeta::default() };
+    Ok(Playable { buffer, duration: song.duration.map(|d| d as f64), loudness_db: None, meta })
+}
+
+// one song at a time from the queue, each one carried on from its last byte until it's whole or given up on
+async fn download_worker(innertube: Arc<InnerTube>, queue: Arc<tokio::sync::Mutex<Downloads>>, ready: Arc<tokio::sync::Notify>, out: mpsc::Sender<Reply>, wake: Wake) {
+    loop {
+        let next = queue.lock().await.next();
+        let Some(song) = next else {
+            ready.notified().await;
+            continue;
+        };
+        let part = queue.lock().await.part_path(&song.id);
+        let result = downloads::download_song(&innertube, &song.id, &part).await;
+        let summary = {
+            let mut q = queue.lock().await;
+            q.finish(&song.id, result);
+            q.summary()
+        };
+        let _ = out.send(Reply::Downloads(summary));
+        if summary.queued == 0 {
+            let _ = out.send(Reply::Toast(match summary.failed {
+                0 => "Downloads finished.".into(),
+                n => format!("Downloads finished, {n} couldn't be saved."),
+            }));
+        }
+        wake();
+    }
 }
 
 // a song living on a paired phone, found again first when it moved, then downloaded over the wi-fi and never asked of youtube

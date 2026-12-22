@@ -965,12 +965,12 @@ fn draw_importer(shell: &mut Shell, ui: &mut Ui, scene: &mut Scene, text_system:
         shell.backend.link_open_pairing();
         shell.onboarding.open_modal(PhoneModal::Connect, time);
     }
-    for (idx, label) in [(0, "Spotify"), (1, "Apple Music"), (2, "YouTube Music")] {
+    for idx in 0..3 {
         if ui.clicked(id_at("ob-imp-svc", idx)) {
-            if idx == 2 {
-                shell.toast("YouTube Music is already built into Mochy.".into());
-            } else {
-                shell.toast(format!("{label} importer coming soon — you can also import a backup JSON."));
+            match idx {
+                2 => shell.toast("YouTube Music is already built into Mochy.".into()),
+                // no login and no api key: a public spotify link, or the csv export of any service
+                _ => shell.import_sheet.open(),
             }
         }
     }

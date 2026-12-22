@@ -533,6 +533,13 @@ impl ApplicationHandler for App {
                             r.dirty = true;
                             return;
                         }
+                        Key::Named(NamedKey::ArrowDown) | Key::Named(NamedKey::ArrowUp) => {
+                            let by = if event.logical_key == Key::Named(NamedKey::ArrowDown) { 1 } else { -1 };
+                            if r.shell.field_arrow(by) {
+                                r.dirty = true;
+                            }
+                            return;
+                        }
                         Key::Character(c) if cmd && c.eq_ignore_ascii_case("v") => {
                             r.ui.input.paste = true;
                             r.dirty = true;
@@ -1669,7 +1676,7 @@ mod diag {
     }
 }
 
-// --snapshot out.png saves a frame, --bench n times n, and both take --scale --time --size --scroll --filter (library tab) --open-playlist id --scroll-collection --sidebar --pane --tab --pick --open --full --full-at --queue --pointer x,y and --phone with --insets top,bottom and --lyrics for the iphone layout
+// --snapshot out.png saves a frame, --bench n times n, and both take --scale --time --size --scroll --filter (library tab) --open-playlist id --scroll-collection --sidebar --pane --tab --pick --open --full --full-at --queue --pointer x,y --import [link] and --phone with --insets top,bottom and --lyrics for the iphone layout
 fn headless(args: &[String], gpu_prefs: &gfx::GpuPrefs) -> Result<(), String> {
     let value = |name: &str| args.iter().position(|a| a == name).and_then(|i| args.get(i + 1));
     let number = |name: &str, default: f32| value(name).and_then(|v| v.parse().ok()).unwrap_or(default);
@@ -1717,6 +1724,9 @@ fn headless(args: &[String], gpu_prefs: &gfx::GpuPrefs) -> Result<(), String> {
         Some("search") => shell::Tab::Search,
         _ => shell::Tab::Home,
     };
+    if value("--tab").map(String::as_str) == Some("stats") {
+        shell.show_stats();
+    }
     let t_ui0 = Instant::now();
     let mut ui = ui::Ui::new();
     if profile {
@@ -1799,8 +1809,8 @@ fn headless(args: &[String], gpu_prefs: &gfx::GpuPrefs) -> Result<(), String> {
         if flag("--open-artist") && !shell.snapshot_open_artist() {
             eprintln!("that search found no artist to open");
         }
-        if flag("--play-result") {
-            if shell.snapshot_play_result() {
+        if flag("--play-result") || value("--play-id").is_some() {
+            if shell.snapshot_play_result(value("--play-id").map(String::as_str)) {
                 // the song's stream and lyrics come next, so they're waited for too
                 let deadline = Instant::now() + Duration::from_secs(25);
                 while (shell.waiting() || !shell.player.has_song()) && Instant::now() < deadline {
@@ -1835,6 +1845,32 @@ fn headless(args: &[String], gpu_prefs: &gfx::GpuPrefs) -> Result<(), String> {
     }
     if flag("--onboarding") {
         shell.open_onboarding(value("--onboarding-step").map(String::as_str), value("--onboarding-modal").map(String::as_str));
+    }
+    if let Some(query) = value("--palette") {
+        shell.snapshot_palette(query, value("--palette-down").and_then(|v| v.parse().ok()).unwrap_or(0));
+    }
+    if flag("--smart-form") {
+        shell.snapshot_smart_form();
+    }
+    // --press enter or escape goes through the same input a key on the keyboard does, after a frame to settle
+    if let Some(key) = value("--press") {
+        // a moment later, so whatever just opened has finished sliding in
+        draw(&mut ui, &mut shell, time - 1.6);
+        match key.as_str() {
+            "enter" => ui.input.enter = true,
+            "escape" => ui.input.escape = true,
+            _ => eprintln!("--press takes enter or escape"),
+        }
+        draw(&mut ui, &mut shell, time - 1.5);
+    }
+    // --import opens the playlist importer, and --import <spotify link> also runs it to the report
+    if flag("--import") {
+        shell.snapshot_import(value("--import").filter(|v| !v.starts_with("--")).map(String::as_str));
+        let deadline = Instant::now() + Duration::from_secs(180);
+        while shell.import_working() && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(100));
+            draw(&mut ui, &mut shell, time - 2.0);
+        }
     }
     draw(&mut ui, &mut shell, time - 2.0);
     let deadline = Instant::now() + Duration::from_secs(20);

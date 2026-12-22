@@ -5,7 +5,7 @@ use super::settings_integrations::{self, IntegrationsUi};
 use super::settings_prefs::{
     animated_covers_enabled, animations_enabled, autoplay_enabled, background_restriction_enabled, blur_enabled, blur_quality, build_eq_settings,
     canvas_background_enabled, canvas_high_quality, element_blur_enabled, eq_gains, high_bloom_enabled, pref_bool, pref_f32, pref_str,
-    romanize_enabled, search_matches, set_eq_gains, set_pref, square_player, yt_video_enabled, Category, EQ_FREQS, EQ_LABELS, EQ_PRESETS,
+    romanize_enabled, search_matches, set_eq_gains, set_fx, set_pref, build_fx_settings, FX_PRESETS, square_player, yt_video_enabled, Category, EQ_FREQS, EQ_LABELS, EQ_PRESETS,
 };
 use super::transition_picture;
 use super::Shell;
@@ -94,6 +94,7 @@ impl SettingsUi {
         self.devices.reset_sub();
         self.integrations.reset();
         backend.storage_stats();
+        backend.downloads_summary();
         backend.link_state();
     }
 
@@ -222,6 +223,7 @@ fn nav_clicks(shell: &mut Shell, ui: &mut Ui) {
             shell.settings_ui.integrations.reset();
             if cat == Category::Storage {
                 shell.backend.storage_stats();
+                shell.backend.downloads_summary();
             } else if cat == Category::Devices {
                 shell.backend.link_state();
             }
@@ -702,11 +704,21 @@ fn render_audio_lab<'a>(shell: &mut Shell, ui: &mut Ui, dirty: &mut bool) -> El<
     if ui.clicked(id("alab-open-transition")) {
         shell.settings_ui.audio_lab_sub = Some("transition");
     }
+    if ui.clicked(id("alab-open-space")) {
+        shell.settings_ui.audio_lab_sub = Some("space");
+    }
+    if ui.clicked(id("alab-export")) {
+        shell.backend.export_audio_presets();
+    }
+    if ui.clicked(id("alab-import")) {
+        shell.backend.import_audio_presets();
+    }
 
     match shell.settings_ui.audio_lab_sub {
         Some("eq") => render_equalizer(shell, ui, dirty),
         Some("quality") => render_audio_quality(shell, ui, dirty),
         Some("transition") => render_transition_page(shell, ui, dirty),
+        Some("space") => render_space(shell, ui, dirty),
         _ => {
             let eq = build_eq_settings(&shell.settings);
             let eq_on = eq.enabled;
@@ -885,14 +897,115 @@ fn render_audio_lab<'a>(shell: &mut Shell, ui: &mut Ui, dirty: &mut bool) -> El<
                 *dirty = true;
             }
 
+            let space = build_fx_settings(&shell.settings);
+            let space_on = space.reverb > 0.001 || space.spin > 0.001;
+            let space_preset = pref_str(&shell.settings, &["audioLab", "fx", "presetId"], "off");
+            let space_label = match FX_PRESETS.iter().find(|p| p.id == space_preset) {
+                Some(p) if space_on => format!("{} · On", p.name),
+                _ if space_on => "Custom · On".to_string(),
+                _ => "Reverb and 8D · Off".to_string(),
+            };
+            let sp_id = id("alab-open-space");
+            let sp_h = hover(ui, sp_id);
+            let sp_card = bento_card_frame(
+                sp_id,
+                sp_h,
+                space_on,
+                BentoMotif::Arcs,
+                MOTIF_ROSE,
+                col()
+                    .w_full()
+                    .min_h(96.0)
+                    .p(16.0)
+                    .gap(12.0)
+                    .justify_between()
+                    .child(
+                        row()
+                            .w_full()
+                            .justify_between()
+                            .align_center()
+                            .child(bento_badge("sparkles"))
+                            .child(
+                                row()
+                                    .gap(7.0)
+                                    .align_center()
+                                    .child(div().size(6.0, 6.0).radius(3.0).bg(if space_on { GREEN } else { TEXT_TERTIARY }))
+                                    .child(text(if space_on { "Active" } else { "Off" }, bold(11.5, if space_on { TEXT } else { TEXT_SECONDARY })))
+                                    .child(icon("chevron", 14.0, TEXT_SECONDARY)),
+                            ),
+                    )
+                    .child(col().gap(2.0).child(text("Space & 8D", bold(15.0, TEXT).lines(1))).child(text_raw(space_label, font(12.0, TEXT_SECONDARY).lines(1)))),
+            );
+
             col()
                 .w_full()
                 .gap(12.0)
                 .child(page_title("Audio Lab"))
                 .child(bento_row(shell.phone, eq_card, tr_card))
                 .child(bento_row(shell.phone, q_card, norm_card))
+                .child(sp_card)
+                .child(section_title("Presets"))
+                .child(
+                    card_group().pad(14.0, 14.0, 14.0, 14.0).child(
+                        row()
+                            .w_full()
+                            .wrap()
+                            .gap(10.0)
+                            .child(action_pill(ui, id("alab-export"), "Export Presets (.json)", false, false))
+                            .child(action_pill(ui, id("alab-import"), "Import Presets (.json)", false, false)),
+                    ),
+                )
         }
     }
+}
+
+// reverb and 8d: a preset to start from, then the four sliders behind it
+fn render_space<'a>(shell: &mut Shell, ui: &mut Ui, dirty: &mut bool) -> El<'a> {
+    let mut fx = build_fx_settings(&shell.settings);
+    let preset_id = pref_str(&shell.settings, &["audioLab", "fx", "presetId"], "off").to_string();
+
+    let mut presets_row = row().w_full().wrap().gap(7.0).margin(4.0, 0.0, 12.0, 0.0);
+    for (idx, preset) in FX_PRESETS.iter().enumerate() {
+        let me = id_at("fx-preset", idx);
+        if ui.clicked(me) {
+            fx = preset.fx;
+            set_fx(&mut shell.settings, fx, preset.id);
+            *dirty = true;
+        }
+        let active = preset_id == preset.id;
+        let h = hover(ui, me);
+        presets_row = presets_row.child(
+            row()
+                .id(me)
+                .px(13.0)
+                .py(7.0)
+                .radius(999.0)
+                .bg(if active { Color::WHITE } else { Color::WHITE.with_alpha(0.09 + 0.07 * h) })
+                .child(text(preset.name, bold(12.5, if active { Color::BLACK } else { TEXT }))),
+        );
+    }
+
+    let percent = |v: f32| format!("{}%", (v * 100.0).round() as i32);
+    let (reverb_row, reverb) = slider_row(ui, id("fx-reverb"), "Reverb", percent(fx.reverb), fx.reverb, 0.0, 1.0, 0.01);
+    let (room_row, room) = slider_row(ui, id("fx-room"), "Room size", percent(fx.room), fx.room, 0.0, 1.0, 0.01);
+    let (spin_row, spin) = slider_row(ui, id("fx-spin"), "8D depth", percent(fx.spin), fx.spin, 0.0, 1.0, 0.01);
+    let (speed_row, speed) = slider_row(ui, id("fx-speed"), "8D speed", format!("{:.0} s a turn", 1.0 / fx.spin_hz.max(0.02)), fx.spin_hz, 0.04, 0.5, 0.01);
+    let moved = [reverb.map(|v| fx.reverb = v), room.map(|v| fx.room = v), spin.map(|v| fx.spin = v), speed.map(|v| fx.spin_hz = v)];
+    if moved.iter().any(Option::is_some) {
+        set_fx(&mut shell.settings, fx, "custom");
+        *dirty = true;
+    }
+
+    col()
+        .w_full()
+        .child(back_button(ui, id("alab-back"), "Audio Lab"))
+        .child(page_title("Space & 8D"))
+        .child(text("Best with headphones. Turning it off goes back to the original sound.", font(13.0, TEXT_SECONDARY)).margin(0.0, 0.0, 10.0, 0.0))
+        .child(presets_row)
+        .child(section_title("Room"))
+        .child(card_group().child(reverb_row).child(row_divider()).child(room_row))
+        .child(section_title("8D"))
+        .child(card_group().child(spin_row).child(row_divider()).child(speed_row))
 }
 
 fn render_transition_page<'a>(shell: &mut Shell, ui: &mut Ui, dirty: &mut bool) -> El<'a> {
@@ -1707,6 +1820,16 @@ fn render_storage<'a>(shell: &mut Shell, ui: &mut Ui) -> El<'a> {
     if ui.clicked(id("st-import")) {
         shell.backend.import_user_data();
     }
+    if ui.clicked(id("st-import-csv")) {
+        shell.import_sheet.open();
+    }
+    if ui.clicked(id("st-m3u")) {
+        shell.backend.export_playlists_m3u();
+    }
+    if ui.clicked(id("st-dl-retry")) {
+        shell.backend.retry_downloads();
+    }
+    let dl = shell.downloads;
     let st = shell.storage;
     let stat_box = |label: &'static str, value: String| {
         col()
@@ -1740,7 +1863,24 @@ fn render_storage<'a>(shell: &mut Shell, ui: &mut Ui) -> El<'a> {
                     .gap(10.0)
                     .child(action_pill(ui, id("st-clear"), "Clear Cache", false, false))
                     .child(action_pill(ui, id("st-export"), "Export Backup (.json)", false, false))
-                    .child(action_pill(ui, id("st-import"), "Import Backup (.json)", false, false)),
+                    .child(action_pill(ui, id("st-import"), "Import Backup (.json)", false, false))
+                    .child(action_pill(ui, id("st-import-csv"), "Import Playlist (Spotify / CSV)", false, false))
+                    .child(action_pill(ui, id("st-m3u"), "Export Playlists (.m3u)", false, false)),
+            ),
+        )
+        .child(section_title("Downloads"))
+        .child(
+            card_group().pad(14.0, 14.0, 14.0, 14.0).gap(10.0).child(
+                row()
+                    .w_full()
+                    .gap(10.0)
+                    .align_center()
+                    .justify_between()
+                    .child(text_raw(
+                        format!("{} saved · {} waiting · {} failed", dl.done, dl.queued, dl.failed),
+                        font(13.0, TEXT_SECONDARY).lines(1),
+                    ))
+                    .child_if(dl.failed > 0, || action_pill(ui, id("st-dl-retry"), "Retry failed", false, false)),
             ),
         )
 }

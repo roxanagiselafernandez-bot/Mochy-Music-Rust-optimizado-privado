@@ -492,3 +492,34 @@ fn spread(stereo: &[f32], channels: usize, out: &mut Vec<f32>) {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // every song saved by the downloads queue opens and decodes to the end with the player's own decoder.
+    // MOCHY_DL_DIR is the Downloads folder to check.
+    #[test]
+    #[ignore]
+    fn downloaded_files_decode_whole() {
+        let dir = std::env::var("MOCHY_DL_DIR").expect("MOCHY_DL_DIR");
+        let mut checked = 0;
+        for entry in std::fs::read_dir(dir).unwrap().flatten() {
+            let path = entry.path();
+            if !matches!(path.extension().and_then(|e| e.to_str()), Some("m4a" | "webm")) {
+                continue;
+            }
+            let buffer = StreamBuffer::from_file(path.clone()).expect("open");
+            let mut session = open(buffer, 48_000).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+            let mut samples = 0usize;
+            while let Some(s) = session.next_stereo() {
+                samples += s.len();
+            }
+            let secs = samples as f64 / 2.0 / 48_000.0;
+            println!("{} {} {:.0}s", path.file_name().unwrap().to_string_lossy(), session.meta.codec.clone().unwrap_or_default(), secs);
+            assert!(secs > 30.0, "{} decoded only {secs:.1}s", path.display());
+            checked += 1;
+        }
+        assert!(checked > 0);
+    }
+}

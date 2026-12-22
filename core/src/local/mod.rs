@@ -554,6 +554,8 @@ mod tests {
             PathBuf::from("/Users/test/Music/ArtistB/02.mp3"),
             PathBuf::from("/Users/test/Downloads/track.m4a"),
         ];
-        assert_eq!(summarize_folders(&files, &roots), vec!["/Users/test/Downloads", "/Users/test/Music"]);
+        let sep = std::path::MAIN_SEPARATOR;
+        let expected = vec![format!("/Users/test{sep}Downloads"), format!("/Users/test{sep}Music")];
+        assert_eq!(summarize_folders(&files, &roots), expected);
     }
 }

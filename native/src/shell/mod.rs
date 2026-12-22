@@ -31,6 +31,9 @@ mod smtc_bridge;
 mod settings_integrations;
 mod settings_modules;
 mod settings_prefs;
+mod import_sheet;
+mod palette;
+mod smart_form;
 mod playlist_form;
 mod sheet;
 mod sleep_timer;
@@ -82,6 +85,7 @@ pub enum Tab {
     Library,
     Local,
     Search,
+    Stats,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -167,6 +171,11 @@ pub struct Shell {
     pub queued_stream_meta: Option<crate::backend::StreamMeta>,
     // the phone's sheet for making a playlist or changing one of yours
     pub playlist_form: playlist_form::PlaylistForm,
+    pub import_sheet: import_sheet::ImportSheet,
+    pub smart_form: smart_form::SmartForm,
+    pub palette: palette::Palette,
+    pub stats: Option<mochy_core::library::stats::ListeningStats>,
+    pub downloads: mochy_core::downloads::Summary,
     // this computer's own queue set aside while the player shows the phone it steers
     pub steer: Option<steer::Steer>,
     // the steered phone's own settings, shown at the top of the settings window
@@ -358,6 +367,11 @@ impl Shell {
             stream_meta: None,
             queued_stream_meta: None,
             playlist_form: playlist_form::PlaylistForm::default(),
+            import_sheet: import_sheet::ImportSheet::default(),
+            smart_form: smart_form::SmartForm::default(),
+            palette: palette::Palette::default(),
+            stats: None,
+            downloads: Default::default(),
             steer: None,
             clock: 0.0,
             clock_at: 0.0,
@@ -423,6 +437,7 @@ impl Shell {
                 (settings_prefs::Category::AudioLab, "eq") => self.settings_ui.audio_lab_sub = Some("eq"),
                 (settings_prefs::Category::AudioLab, "quality") => self.settings_ui.audio_lab_sub = Some("quality"),
                 (settings_prefs::Category::AudioLab, "transition") => self.settings_ui.audio_lab_sub = Some("transition"),
+            (settings_prefs::Category::AudioLab, "space") => self.settings_ui.audio_lab_sub = Some("space"),
                 (settings_prefs::Category::Devices, "add") => {
                     self.settings_ui.devices.sub = devices::DevicesSub::Add;
                     self.backend.link_open_pairing();
@@ -457,6 +472,7 @@ impl Shell {
         crate::i18n::set_choice(settings_prefs::language(&self.settings));
         romanize::HANGUL.store(settings_prefs::hangul_readings(&self.settings), std::sync::atomic::Ordering::Relaxed);
         self.player.set_eq(settings_prefs::build_eq_settings(&self.settings));
+        self.player.set_fx(settings_prefs::build_fx_settings(&self.settings));
         self.player.set_crossfade(settings_prefs::crossfade_secs(&self.settings));
         self.player.set_output(play_on::picked_output(self));
         self.restore_volume();
@@ -775,6 +791,9 @@ impl Shell {
             Reply::LocalTracks { tracks, scanning } => self.local.accept(tracks, scanning),
             Reply::Outputs(list) => self.accept_outputs(list),
             Reply::PickedPicture(path) => self.playlist_form.picked(path),
+            Reply::PlaylistImport(outcome) => self.import_sheet.accept(outcome),
+            Reply::Stats(stats) => self.stats = Some(stats),
+            Reply::Downloads(summary) => self.downloads = summary,
             Reply::Toast(msg) => {
                 self.modules.adding = false;
                 self.toast(msg);
@@ -838,6 +857,10 @@ impl Shell {
         for reply in library {
             match reply {
                 LibraryReply::Snapshot(snapshot) => {
+                    // a play or a like moves the numbers, so the open stats page asks again
+                    if self.tab == Tab::Stats {
+                        self.backend.stats();
+                    }
                     self.liked_ids = snapshot.liked_ids.iter().cloned().collect();
                     self.lyrics_offsets = snapshot.lyrics_offsets.clone();
                     self.home.set_library(snapshot.clone());
@@ -1266,17 +1289,42 @@ impl Shell {
     }
 
     pub fn snapshot_search(&mut self, query: &str) {
-        self.tab = Tab::Search;
-        self.search.query = query.to_string();
-        self.search.loading = true;
-        self.backend.search(query, None, self.settings.hide_explicit);
+        self.search_for(query);
+    }
+
+    // snapshots only, the import sheet open, already fetching the link when there is one
+    pub fn snapshot_import(&mut self, link: Option<&str>) {
+        import_sheet::snapshot(self, link);
+    }
+
+    // the arrow keys while a text field has them, which only the palette uses
+    pub fn field_arrow(&mut self, by: isize) -> bool {
+        self.palette.step(by)
+    }
+
+    // snapshots only, the palette open with these words typed and the arrow moved down that many times
+    pub fn snapshot_palette(&mut self, query: &str, down: usize) {
+        self.palette.open();
+        self.palette.set_query(query);
+        for _ in 0..down {
+            self.palette.step(1);
+        }
+    }
+
+    // snapshots only, the smart playlist sheet open
+    pub fn snapshot_smart_form(&mut self) {
+        smart_form::open(self);
+    }
+
+    pub fn import_working(&self) -> bool {
+        self.import_sheet.working()
     }
 
     // snapshots only, plays the first song the search found
-    pub fn snapshot_play_result(&mut self) -> bool {
+    pub fn snapshot_play_result(&mut self, want: Option<&str>) -> bool {
         let found = match &self.search.results {
             Some(Ok(r)) => r.top.iter().chain(r.sections.iter().flat_map(|s| s.items.iter())).find_map(|i| match i {
-                mochy_core::youtube::models::YTItem::Song(s) => Some(s.clone()),
+                mochy_core::youtube::models::YTItem::Song(s) if want.is_none_or(|w| w == s.id) => Some(s.clone()),
                 _ => None,
             }),
             _ => None,
@@ -1374,6 +1422,7 @@ impl Shell {
             }
             sheet::draw(self, ui, scene, text, m.width, m.height, scene.scale());
             playlist_form::draw(self, ui, scene, text, m.width, m.height, scene.scale());
+            smart_form::draw(self, ui, scene, text, m.width, m.height);
             lyrics_menu::draw(self, ui, scene, text, m.width, m.height);
             remote::draw(self, ui, scene, text);
             if !m.phone {
@@ -1381,6 +1430,8 @@ impl Shell {
             }
         }
         onboarding::draw(self, ui, scene, text, m.width, m.height, time);
+        import_sheet::draw(self, ui, scene, text, m.width, m.height);
+        palette::draw(self, ui, scene, text, m.width, m.height);
         alert::draw(self, ui, scene, text, m.width, m.height);
         // on a phone the toast floats over the mini player, on desktop just above the bottom player bar
         let toast_at = match (m.phone, self.full_open) {
@@ -1415,6 +1466,29 @@ impl Shell {
         phone::draw(self, ui, scene, text, m);
     }
 
+    // the search page with these words already typed and looked up, over whatever was open
+    pub(super) fn search_for(&mut self, query: &str) {
+        if self.settings_ui.open {
+            self.settings_ui.close(&self.backend);
+        }
+        self.onboarding.open = false;
+        self.full_open = false;
+        self.close_route();
+        self.close_artist();
+        self.tab = Tab::Search;
+        self.search.query = query.to_string();
+        self.search.loading = true;
+        self.backend.search(query, None, self.settings.hide_explicit);
+    }
+
+    // the stats page, its numbers asked for fresh every time it's opened
+    pub fn show_stats(&mut self) {
+        self.tab = Tab::Stats;
+        self.close_route();
+        self.close_artist();
+        self.backend.stats();
+    }
+
     // keyboard shortcuts, true when one was used
     pub fn shortcut(&mut self, key: &str, cmd: bool, alt: bool) -> bool {
         // nothing behind the who's listening screen answers the keyboard until someone's picked
@@ -1431,6 +1505,10 @@ impl Shell {
             }
             ("1", true, false) => self.tab = Tab::Home,
             ("2", true, false) => self.tab = Tab::Local,
+            ("4", true, false) => self.show_stats(),
+            ("k", true, false) => self.palette.open(),
+            ("d", true, false) => self.toggle_like(),
+            ("j", true, false) => self.toggle_pane(PaneTab::Queue),
             ("3", true, false) => self.tab = Tab::Library,
             ("f", true, false) => {
                 self.tab = Tab::Search;
@@ -1458,7 +1536,11 @@ impl Shell {
 
     // escape, the mouse's back button and a two finger swipe right step back one layer at a time through settings, a menu, the remote, the queue, the player, then an open page
     fn step_back(&mut self) -> bool {
-        if self.onboarding.open {
+        if self.palette.is_open() {
+            self.palette.close();
+        } else if self.import_sheet.is_open() {
+            self.import_sheet.close();
+        } else if self.onboarding.open {
             if self.onboarding.phone_modal != onboarding::PhoneModal::Closed {
                 if self.onboarding.phone_modal == onboarding::PhoneModal::Connect {
                     self.backend.link_close_pairing();
@@ -1478,6 +1560,8 @@ impl Shell {
             self.settings_ui.close(&self.backend);
         } else if self.playlist_form.is_open() {
             self.playlist_form.close();
+        } else if self.smart_form.is_open() {
+            self.smart_form.close();
         } else if self.sheet.step_back() {
         } else if self.lyrics_menu.is_some() {
             self.lyrics_menu = None;
@@ -1517,6 +1601,9 @@ impl Shell {
             self.tab = Tab::Library;
             self.close_route();
             self.close_artist();
+        }
+        if ui.clicked(id("nav-stats")) {
+            self.show_stats();
         }
         if ui.clicked(id("nav-local")) {
             self.tab = Tab::Local;
@@ -1885,6 +1972,7 @@ impl Shell {
                     LibraryAction::Play(songs, i) => self.play_list(songs, i),
                     LibraryAction::Menu(item) => sheet::open_item(self, item, id("pointer-menu"), ui.input.pointer),
                     LibraryAction::NewPlaylist => playlist_form::open_new(self, Vec::new()),
+                    LibraryAction::NewSmartPlaylist => smart_form::open(self),
                     other => {
                         if let Some(opened) = self.library.handle(other, &self.backend) {
                             self.open(opened, clicked_rect);
@@ -1892,6 +1980,14 @@ impl Shell {
                     }
                 }
                 self.follow(picks, ui, clicked_rect);
+            }
+            Tab::Stats => {
+                let (view, picked) = crate::pages::stats::view(ui, self.stats.as_ref(), &frame);
+                ui.render(scene, text, view, main);
+                if let (Some(i), Some(stats)) = (picked, self.stats.as_ref()) {
+                    let songs: Vec<_> = stats.top_songs.iter().map(|e| e.song.clone()).collect();
+                    self.play_list(songs, i);
+                }
             }
             Tab::Local => {
                 let folders = self.settings.shared_folders.clone();

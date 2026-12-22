@@ -9,6 +9,11 @@ use std::sync::Arc;
 use tokio::sync::RwLock;
 use uuid::Uuid;
 
+pub mod m3u;
+pub mod presets;
+pub mod smart;
+pub mod stats;
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct LibrarySong {
@@ -979,6 +984,34 @@ impl Library {
     }
 
     // the id is picked before the playlist exists, so a generated cover previewed while it's being made looks the same once it's saved
+    // a playlist of rules, filled again every time it's shown
+    pub async fn create_smart_playlist(&self, name: String, rules: Vec<smart::Rule>) -> smart::SmartPlaylist {
+        let playlist = smart::SmartPlaylist {
+            id: format!("{}{}", smart::ID_PREFIX, Uuid::new_v4()),
+            name,
+            rules,
+            created_at: Self::now_ms(),
+            is_pinned: true,
+        };
+        let added = playlist.clone();
+        self.change_smart(move |list| list.push(added)).await;
+        playlist
+    }
+
+    // the one place the smart playlists are written, kept in Library.json beside the playlists
+    async fn change_smart(&self, change: impl FnOnce(&mut Vec<smart::SmartPlaylist>)) {
+        let mut store = self.data.write().await;
+        let mut list = smart::read(store.extra.get(smart::STORE_KEY));
+        change(&mut list);
+        match serde_json::to_value(&list) {
+            Ok(value) => {
+                store.extra.insert(smart::STORE_KEY.to_string(), value);
+                self.save(&store).await;
+            }
+            Err(e) => eprintln!("couldn't save the smart playlists: {e}"),
+        }
+    }
+
     pub async fn create_playlist(&self, id: String, name: String, description: Option<String>, cover: Option<String>) -> LocalPlaylist {
         let mut store = self.data.write().await;
         let playlist = LocalPlaylist {
@@ -1016,6 +1049,16 @@ impl Library {
     }
 
     pub async fn edit_playlist(&self, id: &str, name: String, description: Option<String>) {
+        // a smart playlist's description is its rules, so only the name changes
+        if smart::is_smart(id) {
+            return self
+                .change_smart(|list| {
+                    if let Some(p) = list.iter_mut().find(|p| p.id == id) {
+                        p.name = name;
+                    }
+                })
+                .await;
+        }
         let mut store = self.data.write().await;
         if let Some(p) = store.playlists.iter_mut().find(|p| p.id == id) {
             p.name = name;
@@ -1038,6 +1081,9 @@ impl Library {
     }
 
     pub async fn toggle_pin(&self, id: &str) {
+        if smart::is_smart(id) {
+            return self.change_smart(|list| list.iter_mut().filter(|p| p.id == id).for_each(|p| p.is_pinned = !p.is_pinned)).await;
+        }
         let mut store = self.data.write().await;
         if let Some(p) = store.playlists.iter_mut().find(|p| p.id == id) {
             p.is_pinned = !p.is_pinned;
@@ -1046,6 +1092,9 @@ impl Library {
     }
 
     pub async fn delete_playlist(&self, id: &str) {
+        if smart::is_smart(id) {
+            return self.change_smart(|list| list.retain(|p| p.id != id)).await;
+        }
         let old = {
             let mut store = self.data.write().await;
             let prev = store.playlists.iter().find(|p| p.id == id).and_then(|p| p.cover.clone());
@@ -1215,6 +1264,22 @@ impl Library {
                     in_my_playlists: false,
                 }
             })
+            .chain(smart::read(store.extra.get(smart::STORE_KEY)).into_iter().map(|p| {
+                let songs = p.evaluate(store.songs.values(), now);
+                PlaylistSummary {
+                    covers: songs.iter().take(4).map(|s| s.item.thumbnail.clone()).filter(|t| !t.is_empty()).collect(),
+                    song_ids: songs.iter().map(|s| s.id.clone()).collect(),
+                    description: Some(p.describe()),
+                    id: p.id,
+                    name: p.name,
+                    created_at: p.created_at,
+                    is_pinned: p.is_pinned,
+                    cover: None,
+                    device_name: None,
+                    device_id: None,
+                    in_my_playlists: false,
+                }
+            }))
             .collect();
 
         let device_playlists: Vec<PlaylistSummary> = store
@@ -1315,11 +1380,7 @@ impl Library {
             if ev.played_at >= start_of_month {
                 *month_counts.entry(ev.song_id.clone()).or_insert(0) += 1;
                 total_plays += 1;
-                total_ms += if ev.play_time > 0 {
-                    ev.play_time
-                } else {
-                    store.songs.get(&ev.song_id).and_then(|s| s.item.duration).unwrap_or(200).max(0) * 1000
-                };
+                total_ms += stats::heard_ms(ev, &store.songs);
             }
         }
 
@@ -1391,6 +1452,13 @@ impl Library {
         self.save(&store).await;
     }
 
+    // the stats page's numbers, every play counted on this computer's clock
+    pub async fn stats(&self) -> stats::ListeningStats {
+        let store = self.data.read().await;
+        let day_of = |ms: i64| Local.timestamp_millis_opt(ms).single().map(|t| t.date_naive()).unwrap_or_default();
+        stats::compute(&store.events, &store.songs, Local::now().date_naive(), day_of)
+    }
+
     pub async fn songs_by_ids(&self, ids: &[String]) -> Vec<SongItem> {
         let store = self.data.read().await;
         ids.iter()
@@ -1402,6 +1470,11 @@ impl Library {
     // a playlist's name, cover, description and songs, for its page
     pub async fn playlist_songs(&self, id: &str) -> Option<(String, Option<String>, Option<String>, Vec<SongItem>)> {
         let store = self.data.read().await;
+        if smart::is_smart(id) {
+            let p = smart::read(store.extra.get(smart::STORE_KEY)).into_iter().find(|p| p.id == id)?;
+            let songs = p.evaluate(store.songs.values(), Self::now_ms()).into_iter().map(|s| s.item.clone()).collect();
+            return Some((p.name.clone(), None, Some(p.describe()), songs));
+        }
         if let Some(p) = store.playlists.iter().find(|p| p.id == id) {
             let songs = p
                 .song_ids
@@ -1608,6 +1681,58 @@ mod tests {
         let saved: serde_json::Value = serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
         assert!(saved["playlists"][0].get("cover").is_none());
 
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn a_smart_playlist_fills_itself_and_survives_a_restart() {
+        let dir = temp_dir("smart");
+        let path = dir.join("Library.json");
+        let lib = Library::open(path.clone());
+        let smart = lib.create_smart_playlist("Faves".into(), vec![smart::Rule::Liked]).await;
+        let songs_of = |snap: &LibrarySnapshot| snap.playlists.iter().find(|p| p.id == smart.id).map(|p| p.song_ids.clone());
+        assert_eq!(songs_of(&lib.snapshot().await), Some(vec![]));
+
+        lib.toggle_like(yt_song("a", 200)).await;
+        assert_eq!(songs_of(&lib.snapshot().await), Some(vec!["a".to_string()]));
+        let (name, _, about, songs) = lib.playlist_songs(&smart.id).await.unwrap();
+        assert_eq!((name.as_str(), about.as_deref(), songs.len()), ("Faves", Some("Smart playlist · Liked"), 1));
+
+        let again = Library::open(path);
+        again.edit_playlist(&smart.id, "Lo mejor".into(), None).await;
+        again.toggle_pin(&smart.id).await;
+        let snap = again.snapshot().await;
+        let found = snap.playlists.iter().find(|p| p.id == smart.id).unwrap();
+        assert_eq!((found.name.as_str(), found.is_pinned, found.song_ids.len()), ("Lo mejor", false, 1));
+
+        again.delete_playlist(&smart.id).await;
+        assert_eq!(songs_of(&again.snapshot().await), None);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn a_backup_brings_everything_back_into_an_empty_library() {
+        let dir = temp_dir("backup");
+        let lib = Library::open(dir.join("Library.json"));
+        lib.toggle_like(yt_song("liked", 200)).await;
+        let playlist = lib.create_playlist(new_playlist_id(), "Ruta".into(), Some("viaje".into()), None).await;
+        lib.add_all_to_playlist(vec![yt_song("a", 180), yt_song("b", 240)], &playlist.id).await;
+        let smart = lib.create_smart_playlist("Faves".into(), vec![smart::Rule::Liked]).await;
+        let mut settings = lib.get_settings().await;
+        settings.prefs = serde_json::json!({ "audioLab": { "eq": { "presetId": "vocal" }, "fx": { "presetId": "8dhall", "spin": 0.9 } } });
+        lib.update_settings(settings).await;
+        let backup = lib.export_json().await.unwrap();
+
+        // a brand new library somewhere else stands in for a deleted one
+        let fresh = Library::open(dir.join("elsewhere").join("Library.json"));
+        assert!(fresh.snapshot().await.playlists.is_empty());
+        let snap = fresh.import_json(&backup).await.unwrap();
+        assert_eq!(snap.liked_ids, vec!["liked".to_string()]);
+        let back = snap.playlists.iter().find(|p| p.id == playlist.id).unwrap();
+        assert_eq!((back.name.as_str(), back.song_ids.clone()), ("Ruta", vec!["a".to_string(), "b".to_string()]));
+        let smart_back = snap.playlists.iter().find(|p| p.id == smart.id).unwrap();
+        assert_eq!(smart_back.song_ids, vec!["liked".to_string()]);
+        assert_eq!(fresh.get_settings().await.prefs["audioLab"]["fx"]["presetId"], "8dhall");
         let _ = fs::remove_dir_all(&dir);
     }
 
