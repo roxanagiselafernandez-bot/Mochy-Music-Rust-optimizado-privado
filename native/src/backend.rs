@@ -97,10 +97,10 @@ pub struct StorageStats {
     pub covers_bytes: u64,
 }
 
-// a playlist from another service: a csv the user exported, or a public spotify link
+// a playlist from another service: a csv the user exported, or a public spotify or youtube link
 pub enum ImportFrom {
     Csv,
-    Spotify(String),
+    Link(String),
 }
 
 pub enum ImportOutcome {
@@ -136,7 +136,7 @@ pub enum Reply {
     Storage(StorageStats),
     Toast(String),
     // the stats page's numbers
-    Stats(mochy_core::library::stats::ListeningStats),
+    Stats(mochy_core::library::stats::ListeningStats, Option<mochy_core::library::stats::YearRecap>),
     // how many songs are saved for offline, waiting, or failed
     Downloads(mochy_core::downloads::Summary),
     // how bringing in a playlist from another service went, for the import sheet
@@ -866,7 +866,7 @@ impl Backend {
                                     import_audio_presets(&library, &outgoing, &wake).await;
                                     None
                                 }
-                                Request::Stats => Some(Reply::Stats(library.stats().await)),
+                                Request::Stats => Some(Reply::Stats(library.stats().await, library.year_recap().await)),
                                 Request::ImportPlaylist(from) => {
                                     import_playlist(&library, &innertube, from, &outgoing, &lib_outgoing, &wake).await;
                                     None
@@ -1524,7 +1524,7 @@ impl Backend {
         let _ = self.requests.send(Request::ImportAudioPresets);
     }
 
-    /// a playlist from a csv (exportify, soundiiz, anything with title + artist columns) or a spotify link
+    /// a playlist from a csv (exportify, soundiiz, anything with title + artist columns) or a spotify or youtube link
     pub fn import_playlist(&self, from: ImportFrom) {
         let _ = self.requests.send(Request::ImportPlaylist(from));
     }
@@ -2034,7 +2034,7 @@ async fn import_playlist(
                 return;
             }
         },
-        ImportFrom::Spotify(url) => apply::from_spotify(library, innertube, &url).await,
+        ImportFrom::Link(url) => apply::from_link(library, innertube, &url).await,
     };
     let outcome = match result {
         Ok(report) => {

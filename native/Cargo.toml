@@ -1,6 +1,6 @@
 [package]
 name = "mochy-native"
-version = "1.0.8"
+version = "1.0.8-gena.5"
 description = "Mochy Music, drawn natively on the gpu instead of in a webview"
 authors = ["Mochy"]
 edition = "2021"
@@ -82,6 +82,8 @@ winresource = { version = "0.1", default-features = false }
 tray-icon = "0.28.0"
 # the system media controls, so the taskbar, the media keys and other media apps see what's playing
 souvlaki = { version = "0.9.3", default-features = false }
+# asks which call app has the microphone open, to turn the music down; the same copy cpal and wgpu already bring
+windows = { version = "0.62.2", default-features = false, features = ["std", "Win32_Foundation", "Win32_Media_Audio_Endpoints", "Win32_System_Com_StructuredStorage", "Win32_System_Threading", "Win32_System_Variant"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 # pure-rust d-bus for the mpris media controls, on zbus 5 so it shares one copy with the tray

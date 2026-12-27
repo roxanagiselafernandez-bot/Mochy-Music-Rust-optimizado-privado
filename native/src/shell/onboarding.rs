@@ -967,11 +967,8 @@ fn draw_importer(shell: &mut Shell, ui: &mut Ui, scene: &mut Scene, text_system:
     }
     for idx in 0..3 {
         if ui.clicked(id_at("ob-imp-svc", idx)) {
-            match idx {
-                2 => shell.toast("YouTube Music is already built into Mochy.".into()),
-                // no login and no api key: a public spotify link, or the csv export of any service
-                _ => shell.import_sheet.open(),
-            }
+            // no login and no api key: a public link, or the csv export of any service
+            shell.import_sheet.open();
         }
     }
 
@@ -983,7 +980,7 @@ fn draw_importer(shell: &mut Shell, ui: &mut Ui, scene: &mut Scene, text_system:
     let top_cards = [
         (id_at("ob-imp-svc", 0), "music", "Spotify", "Import playlists", 0.12),
         (id_at("ob-imp-svc", 1), "album", "Apple Music", "Import library", 0.18),
-        (id_at("ob-imp-svc", 2), "radio", "YouTube Music", "Built into Mochy", 0.24),
+        (id_at("ob-imp-svc", 2), "radio", "YouTube Music", "Import playlists", 0.24),
         (id("ob-imp-local"), "download", "Local music", "Add a folder", 0.30),
     ];
     let row1 = row()

@@ -8,6 +8,12 @@ pub mod apply;
 pub mod csv;
 pub mod match_yt;
 pub mod spotify;
+pub mod youtube;
+
+/// whether a pasted link is a playlist the app can bring in
+pub fn is_playlist_link(link: &str) -> bool {
+    spotify::playlist_id(link).is_some() || youtube::playlist_id(link).is_some()
+}
 
 /// one song as the other service describes it, before we look for it on youtube
 #[derive(Clone, Debug, PartialEq, Eq, Default)]

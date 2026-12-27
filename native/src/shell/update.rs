@@ -17,13 +17,37 @@ pub(crate) struct UpdateState {
     // the start-up check runs once, after settings arrive
     started: bool,
     checking: bool,
-    available: Option<Release>,
+    pub(super) available: Option<Release>,
     progress: Option<f32>,
     ready: Option<Prepared>,
     note: Option<String>,
 }
 
+// what's new, out of the release's markdown: the first section, without its heading or the ones after it
+fn changelog(notes: &str) -> String {
+    let mut lines = Vec::new();
+    for line in notes.lines().map(str::trim).filter(|l| !l.is_empty()) {
+        if line.starts_with('#') {
+            if lines.is_empty() {
+                continue;
+            }
+            break;
+        }
+        lines.push(match line.strip_prefix("- ").or(line.strip_prefix("* ")) {
+            Some(item) => format!("• {item}"),
+            None => line.to_string(),
+        });
+    }
+    lines.join("\n").replace("**", "").replace('`', "")
+}
+
 impl Shell {
+    // snapshots only, the popup as a newer release with these notes would open it
+    pub(crate) fn snapshot_update(&mut self, notes: String) {
+        let release = Release { version: "9.9.9".into(), notes, page: String::new(), asset_url: None, asset_name: None, size: 0 };
+        self.accept_update(UpdateNews::Available(release));
+    }
+
     // asks github for anything newer, and a manual check says so even when there's nothing
     pub(crate) fn check_update(&mut self, manual: bool) {
         if self.update.checking {
@@ -51,9 +75,9 @@ impl Shell {
             UpdateNews::Available(release) => {
                 self.update.checking = false;
                 self.update.note = None;
-                let notes: String = release.notes.lines().filter(|l| !l.trim().is_empty()).take(4).collect::<Vec<_>>().join("\n");
+                let notes = changelog(&release.notes);
                 let message = if notes.is_empty() { format!("Mochy {} is ready to download. You're on {VERSION}.", release.version) } else { notes };
-                self.alert = Some(Alert::news(format!("Mochy {} is here", release.version), message, vec![AlertAction::UpdateLater, AlertAction::InstallUpdate]));
+                self.alert = Some(Alert::news(format!("Mochy {} is here", release.version), message, vec![AlertAction::UpdateLater, AlertAction::OpenRelease, AlertAction::InstallUpdate]));
                 self.update.available = Some(release);
             }
             UpdateNews::UpToDate { manual } => {
@@ -149,4 +173,14 @@ pub(super) fn section<'a>(shell: &mut Shell, ui: &mut Ui, dirty: &mut bool) -> E
         .w_full()
         .child(section_title("Updates"))
         .child(card_group().child(head).child(row_divider()).child(r_auto).child(row_divider()).child(r_prev))
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn the_popup_shows_only_the_newest_section() {
+        let notes = "## Novedades\n\n- **Uno**\n- Dos `x`\n\n## Antes\n- Tres";
+        assert_eq!(super::changelog(notes), "• Uno\n• Dos x");
+        assert_eq!(super::changelog(""), "");
+    }
 }

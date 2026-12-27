@@ -1221,6 +1221,7 @@ fn render_playback<'a>(shell: &mut Shell, ui: &mut Ui, dirty: &mut bool) -> El<'
         *dirty = true;
     }
     let transition = transition_section(shell, ui, dirty);
+    let calls = cfg!(windows).then(|| calls_section(shell, ui, dirty));
 
     if f_norm {
         shell.settings.normalize_volume = !shell.settings.normalize_volume;
@@ -1257,8 +1258,33 @@ fn render_playback<'a>(shell: &mut Shell, ui: &mut Ui, dirty: &mut bool) -> El<'
         .child(card_group().child(r_auto).child(row_divider()).child(r_norm).child(row_divider()).child(r_mute).child(row_divider()).child(r_rem).child(row_divider()).child(r_shuf))
         .child(section_title("Transition"))
         .child(transition)
+        .child_if(calls.is_some(), || section_title("During calls"))
+        .children(calls)
         .child(section_title("Skipping & Recovery"))
         .child(card_group().child(r_sil).child(row_divider()).child(r_fail).child(row_divider()).child(r_to))
+}
+
+// what happens to the music while discord or another call app has the microphone
+fn calls_section<'a>(shell: &mut Shell, ui: &mut Ui, dirty: &mut bool) -> El<'a> {
+    let (on, only_voices, level) = super::settings_prefs::calls(&shell.settings);
+    let (r_on, f_on) = toggle_row(ui, id("pb-calls"), Some("phone"), "Turn down during calls", on);
+    let (r_voices, f_voices) = toggle_row(ui, id("pb-calls-voices"), Some("volume"), "Only while someone talks", only_voices);
+    let percent = (level * 100.0).round();
+    let (r_level, level_changed) = slider_row(ui, id("pb-calls-level"), "Music left during a call", format!("{percent}%"), percent, 0.0, 100.0, 5.0);
+    let mut change = |key: &str, value: serde_json::Value| {
+        set_pref(&mut shell.settings, &["calls", key], value);
+        *dirty = true;
+    };
+    if f_on {
+        change("duck", json!(!on));
+    }
+    if f_voices {
+        change("onlyVoices", json!(!only_voices));
+    }
+    if let Some(v) = level_changed {
+        change("level", json!(v));
+    }
+    card_group().child(r_on).child_if(on, row_divider).child_if(on, || r_voices).child_if(on, row_divider).child_if(on, || r_level)
 }
 
 // gapless or crossfade, each a card with the phone's picture of how the songs meet, and the fade's length under it
@@ -1820,7 +1846,7 @@ fn render_storage<'a>(shell: &mut Shell, ui: &mut Ui) -> El<'a> {
                     .child(action_pill(ui, id("st-clear"), "Clear Cache", false, false))
                     .child(action_pill(ui, id("st-export"), "Export Backup (.json)", false, false))
                     .child(action_pill(ui, id("st-import"), "Import Backup (.json)", false, false))
-                    .child(action_pill(ui, id("st-import-csv"), "Import Playlist (Spotify / CSV)", false, false))
+                    .child(action_pill(ui, id("st-import-csv"), "Import Playlist (Spotify / YouTube / CSV)", false, false))
                     .child(action_pill(ui, id("st-m3u"), "Export Playlists (.m3u)", false, false)),
             ),
         )

@@ -13,7 +13,13 @@ use std::collections::HashSet;
 const RESTART_AFTER: f64 = 3.0;
 
 // the next song's stream is asked for this long before the current one ends (plus the crossfade)
-const PREFETCH_LEAD: f64 = 30.0;
+const PREFETCH_LEAD: f64 = 60.0;
+
+// a next song youtube refused is asked for again this much later, so there are several quiet tries before it is needed
+const PREFETCH_AGAIN_SECS: f32 = 6.0;
+
+// how long each quiet retry of a song waits before asking again, and past the last one the popup shows
+const QUIET_RETRIES: [f32; 3] = [0.5, 3.0, 8.0];
 
 // autoplay keeps at least this many songs waiting after the one playing
 const AUTOPLAY_AHEAD: usize = 3;
@@ -43,12 +49,24 @@ pub(crate) struct Radio {
     pub continuation: Option<String>,
 }
 
+// a song that failed for a reason that passes by itself, how many tries it had, the second it was on and when to ask again
+pub(crate) struct Retry {
+    pub id: String,
+    pub tries: usize,
+    pub at: f64,
+    pub due: Option<f32>,
+}
+
 // what autoplay and the stream requests are waiting on
 #[derive(Default)]
 pub(crate) struct PlayQueue {
     // song ids whose stream was asked for, the one to play now and the one fetched early to follow it
     pub want_now: Option<String>,
     pub want_next: Option<String>,
+    // no early fetch before this second
+    pub next_after: f32,
+    // the song being retried without a word
+    pub retry: Option<Retry>,
     // the song the player has been handed to follow on by itself
     pub queued_id: Option<String>,
     pub radio: Option<Radio>,
@@ -528,6 +546,9 @@ impl Shell {
         }
         if self.play.want_next.as_deref() == Some(song_id.as_str()) {
             self.play.want_next = None;
+            if result.is_err() {
+                self.play.next_after = self.clock_at + PREFETCH_AGAIN_SECS;
+            }
             let still_next = self.queue.get(self.index + 1).is_some_and(|s| s.id == song_id);
             if let (Ok(song), true, false) = (result, still_next, self.repeat) {
                 let loudness = if self.settings.normalize_volume { song.loudness_db } else { None };
@@ -706,6 +727,7 @@ impl Shell {
                 self.player.set_paused(true);
             }
         }
+        self.run_quiet_retry(now);
         self.prefetch_next();
         self.keep_queue_full();
         self.watch_stall(now);
@@ -733,6 +755,9 @@ impl Shell {
             return;
         }
         let (position, duration) = (self.player.position(), self.player.duration());
+        if self.clock_at < self.play.next_after {
+            return;
+        }
         if duration <= 0.0 || duration - position > PREFETCH_LEAD + self.player.crossfade() as f64 {
             return;
         }
@@ -778,6 +803,9 @@ impl Shell {
     // a song that couldn't play, the popup says so and the next song starts, unless people asked otherwise or the last few failed too
     pub(crate) fn playback_failed(&mut self, message: String) {
         let (title, song_id) = self.current.as_ref().map_or_else(|| ("This song".to_string(), String::new()), |s| (s.title.clone(), s.id.clone()));
+        if self.retry_quietly(&song_id, &message) {
+            return;
+        }
         crate::diag::log(&format!("couldn't play {song_id}: {message}"));
         self.player.stop();
         self.play.want_now = None;
@@ -801,6 +829,50 @@ impl Shell {
         }
     }
 
+    // youtube's doubts and a cut download pass by themselves, so the same song is asked for again from the second it was on
+    // before anyone hears about it. false once the tries are used up, or when trying again can't help
+    fn retry_quietly(&mut self, song_id: &str, message: &str) -> bool {
+        let before = self.play.retry.take().filter(|r| r.id == song_id);
+        let tries = before.as_ref().map_or(0, |r| r.tries);
+        let Some(wait) = QUIET_RETRIES.get(tries).filter(|_| passes_by_itself(message)) else { return false };
+        crate::diag::log(&format!("trying {song_id} again in {wait}s: {message}"));
+        let at = if self.player.has_song() { self.player.position() } else { before.map_or(0.0, |r| r.at) };
+        self.player.stop();
+        self.backend.recover();
+        self.play.want_next = None;
+        self.play.queued_id = None;
+        self.queued_stream_meta = None;
+        self.reported = None;
+        self.play.stall = None;
+        // still wanted, so the player shows it loading instead of stopped
+        self.play.want_now = Some(song_id.to_string());
+        self.play.retry = Some(Retry { id: song_id.to_string(), tries: tries + 1, at, due: Some(self.clock_at + wait) });
+        true
+    }
+
+    fn run_quiet_retry(&mut self, now: f32) {
+        let Some(retry) = &mut self.play.retry else { return };
+        let Some(song) = self.current.clone().filter(|s| s.id == retry.id) else {
+            self.play.retry = None;
+            return;
+        };
+        match retry.due {
+            Some(due) if now >= due => {
+                retry.due = None;
+                if retry.at >= 1.0 {
+                    self.play.seek_on_load = Some((song.id.clone(), retry.at));
+                }
+                self.play.stall = None;
+                self.play.want_now = Some(song.id.clone());
+                self.backend.stream(&song, high_quality_stream(&self.settings), true);
+            }
+            Some(_) => {}
+            // it plays again, so a later stumble gets all its tries
+            None if self.player.has_song() && self.player.position() > retry.at + 5.0 => self.play.retry = None,
+            None => {}
+        }
+    }
+
     // what reopening the app used to fix, a new speaker and decoder, new connections to youtube and no song fetched early over the old ones
     fn start_fresh(&mut self) {
         self.player.reset();
@@ -812,6 +884,13 @@ impl Shell {
 
     // what the popup's buttons do for a song that failed
     pub(crate) fn alert_action(&mut self, action: AlertAction) {
+        // looking at the release page doesn't answer the question, so the popup waits behind the browser
+        if action == AlertAction::OpenRelease {
+            if let Some(release) = &self.update.available {
+                let _ = mochy_core::integrations::open_in_browser(&release.page);
+            }
+            return;
+        }
         let song = self.alert_song.take();
         self.alert = None;
         match action {
@@ -824,7 +903,7 @@ impl Shell {
             }
             AlertAction::Skip => self.next(),
             AlertAction::InstallUpdate => self.install_update(),
-            AlertAction::Dismiss | AlertAction::UpdateLater => {}
+            AlertAction::Dismiss | AlertAction::UpdateLater | AlertAction::OpenRelease => {}
         }
     }
 }
@@ -875,6 +954,33 @@ impl Shell {
     }
 }
 
+// the failures that come from youtube or the connection having a bad moment, and not from the song itself
+fn passes_by_itself(message: &str) -> bool {
+    ["YouTube is checking", "YouTube wouldn't", "took too long", "stopped loading", "Couldn't reach YouTube", "connection dropped", "Couldn't download this song", "Couldn't play this song. Check your connection"]
+        .iter()
+        .any(|m| message.contains(m))
+}
+
 fn is_output_error(message: &str) -> bool {
     message.contains("sound output") || message.contains("Couldn't set up playback")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::passes_by_itself;
+
+    #[test]
+    fn only_a_bad_moment_is_retried() {
+        for passes in [
+            "YouTube is checking this isn't a bot. Try again in a moment.",
+            "YouTube wouldn't hand over this song. Try again in a moment.",
+            "This song took too long to start.",
+            "The connection dropped partway through this song.",
+        ] {
+            assert!(passes_by_itself(passes), "{passes}");
+        }
+        for stays in ["YouTube wants you signed in to play this one, so it was skipped.", "Couldn't play this song."] {
+            assert!(!passes_by_itself(stays), "{stays}");
+        }
+    }
 }

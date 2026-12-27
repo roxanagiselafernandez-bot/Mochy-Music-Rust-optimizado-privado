@@ -9,6 +9,7 @@ use crate::widgets::{bounce, hover};
 const CARD: Color = Color::hex(0x1c1c1e);
 const RED: Color = Color::hex(0xff453a);
 const WIDTH: f32 = 380.0;
+const NEWS_MAX: f32 = 260.0;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(crate) enum AlertAction {
@@ -17,6 +18,7 @@ pub(crate) enum AlertAction {
     Dismiss,
     InstallUpdate,
     UpdateLater,
+    OpenRelease,
 }
 
 impl AlertAction {
@@ -27,6 +29,7 @@ impl AlertAction {
             Self::Dismiss => "OK",
             Self::InstallUpdate => "Update now",
             Self::UpdateLater => "Later",
+            Self::OpenRelease => "GitHub",
         }
     }
 }
@@ -96,6 +99,13 @@ pub(super) fn draw(shell: &mut Shell, ui: &mut Ui, scene: &mut Scene, text_syste
     for (i, action) in alert.actions.iter().enumerate() {
         buttons = buttons.child(button(ui, i, action.label(), i + 1 == count));
     }
+    let words = crate::i18n::tr(alert.message.as_str().into()).into_owned();
+    let style = font(14.0, TEXT_SECONDARY).line_height(1.38);
+    // a long list of news scrolls inside the card, so the buttons never leave the window
+    let mut flat = style.clone();
+    flat.max_width = Some(WIDTH - 44.0);
+    let tall = text_system.measure(&words, &flat).1;
+    let message = if tall > NEWS_MAX { col().scroll_y(id("alert-news")).h(NEWS_MAX).min_h(0.0).child(text(words, style).no_shrink()) } else { col().child(text(words, style)) };
     let card = col()
         .id(id("alert-card"))
         .w(WIDTH)
@@ -110,7 +120,7 @@ pub(super) fn draw(shell: &mut Shell, ui: &mut Ui, scene: &mut Scene, text_syste
         .offset(0.0, 14.0 * (1.0 - open))
         .child(badge.margin(0.0, 0.0, 10.0, 0.0))
         .child(text(crate::i18n::tr(alert.title.as_str().into()), bold(19.0, TEXT).tracking(-0.02)))
-        .child(text(crate::i18n::tr(alert.message.as_str().into()), font(14.0, TEXT_SECONDARY).line_height(1.38)))
+        .child(message)
         .child(buttons);
     let layer = row().w_full().h_full().center().child(card);
     ui.render(scene, text_system, layer, full);

@@ -3,7 +3,7 @@
 // pure on purpose: the library hands over its plays, its songs and a way to turn a moment into a day.
 
 use super::{LibrarySong, PlayEvent, TopArtistEntry, TopSongEntry};
-use chrono::{Datelike, NaiveDate};
+use chrono::{Datelike, NaiveDate, NaiveDateTime, Timelike};
 use std::collections::{HashMap, HashSet};
 
 const TOP: usize = 10;
@@ -99,6 +99,54 @@ pub fn compute(events: &[PlayEvent], songs: &HashMap<String, LibrarySong>, today
     }
 }
 
+/// a whole year of listening, for the story told from the stats page
+#[derive(Clone, Debug)]
+pub struct YearRecap {
+    pub year: i32,
+    pub songs: usize,
+    pub artists: usize,
+    pub stats: ListeningStats,
+    /// minutes heard at each hour of the day
+    pub hours: [i64; 24],
+    /// day of the month, short month name and minutes of the day with the most music
+    pub best_day: Option<(u32, &'static str, i64)>,
+}
+
+/// this year, or in january the one that just ended. none while nothing was played in it
+pub fn year_recap(events: &[PlayEvent], songs: &HashMap<String, LibrarySong>, now: NaiveDateTime, when: impl Fn(i64) -> NaiveDateTime) -> Option<YearRecap> {
+    let of_year = |year: i32| events.iter().filter(|e| when(e.played_at).year() == year).cloned().collect::<Vec<_>>();
+    let mut year = now.year();
+    let mut played = Vec::new();
+    if now.month() == 1 {
+        played = of_year(year - 1);
+        year -= i32::from(!played.is_empty());
+    }
+    if played.is_empty() {
+        played = of_year(year);
+    }
+    if played.is_empty() {
+        return None;
+    }
+    let mut hours = [0i64; 24];
+    let mut days: HashMap<NaiveDate, i64> = HashMap::new();
+    for event in &played {
+        let at = when(event.played_at);
+        let ms = heard_ms(event, songs);
+        hours[at.hour() as usize] += ms;
+        *days.entry(at.date()).or_default() += ms;
+    }
+    let ids: HashSet<&str> = played.iter().map(|e| e.song_id.as_str()).collect();
+    let artists: HashSet<&str> = ids.iter().filter_map(|id| songs.get(*id)).filter_map(|s| s.item.artists.first()).map(|a| a.name.as_str()).collect();
+    Some(YearRecap {
+        year,
+        songs: ids.len(),
+        artists: artists.len(),
+        best_day: days.iter().max_by_key(|(day, ms)| (**ms, **day)).map(|(day, ms)| (day.day(), MONTH_NAMES[day.month0() as usize], ms / 60_000)),
+        hours: hours.map(|ms| ms / 60_000),
+        stats: compute(&played, songs, now.date(), |ms| when(ms).date()),
+    })
+}
+
 fn streaks(days: &HashSet<NaiveDate>, today: NaiveDate) -> (usize, usize) {
     let run_ending = |mut day: NaiveDate| {
         let mut n = 0;
@@ -176,6 +224,19 @@ mod tests {
             .into_iter()
             .map(|s| (s.id.clone(), s))
             .collect()
+    }
+
+    #[test]
+    fn the_recap_is_of_one_year_and_january_looks_back() {
+        let when = |ms: i64| Utc.timestamp_millis_opt(ms).unwrap().naive_utc();
+        let events = [play("astros", at(2025, 5, 1), 600_000), play("ruido", at(2026, 3, 2), 60_000), play("musica", at(2026, 3, 3), 120_000)];
+        let recap = |now: i64| year_recap(&events, &library(), when(now), when);
+        let this = recap(at(2026, 12, 27)).unwrap();
+        assert_eq!((this.year, this.stats.plays, this.stats.minutes, this.songs, this.artists), (2026, 2, 3, 2, 2));
+        assert_eq!((this.hours[12], this.best_day), (3, Some((3, "Mar", 2))));
+        assert_eq!(recap(at(2027, 1, 10)).unwrap().year, 2026);
+        assert_eq!(recap(at(2026, 1, 10)).unwrap().year, 2025);
+        assert!(recap(at(2028, 6, 1)).is_none());
     }
 
     #[test]

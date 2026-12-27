@@ -1452,6 +1452,13 @@ impl Library {
         self.save(&store).await;
     }
 
+    // the year told from the stats page, on this computer's clock too
+    pub async fn year_recap(&self) -> Option<stats::YearRecap> {
+        let store = self.data.read().await;
+        let when = |ms: i64| Local.timestamp_millis_opt(ms).single().map(|t| t.naive_local()).unwrap_or_default();
+        stats::year_recap(&store.events, &store.songs, Local::now().naive_local(), when)
+    }
+
     // the stats page's numbers, every play counted on this computer's clock
     pub async fn stats(&self) -> stats::ListeningStats {
         let store = self.data.read().await;

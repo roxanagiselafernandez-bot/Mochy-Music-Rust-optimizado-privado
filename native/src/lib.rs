@@ -521,6 +521,21 @@ impl ApplicationHandler for App {
                             r.dirty = true;
                             return;
                         }
+                        Key::Named(NamedKey::Delete) => {
+                            r.ui.input.delete = true;
+                            r.dirty = true;
+                            return;
+                        }
+                        Key::Named(key @ (NamedKey::ArrowLeft | NamedKey::ArrowRight | NamedKey::Home | NamedKey::End)) => {
+                            r.ui.input.caret_by = match key {
+                                NamedKey::ArrowLeft => -1,
+                                NamedKey::ArrowRight => 1,
+                                NamedKey::Home => isize::MIN,
+                                _ => isize::MAX,
+                            };
+                            r.dirty = true;
+                            return;
+                        }
                         Key::Named(NamedKey::Enter) => {
                             r.ui.input.enter = true;
                             r.dirty = true;
@@ -1867,6 +1882,13 @@ fn headless(args: &[String], gpu_prefs: &gfx::GpuPrefs) -> Result<(), String> {
     }
     if let Some(step) = value("--guide").and_then(|v| v.parse().ok()) {
         shell.guide.start_at(step);
+    }
+    if let Some(page) = value("--wrapped").and_then(|v| v.parse().ok()) {
+        shell.wrapped.open_at(page);
+    }
+    // --update-news <file> opens the update popup with those release notes
+    if let Some(notes) = value("--update-news").and_then(|f| std::fs::read_to_string(f).ok()) {
+        shell.snapshot_update(notes);
     }
     if flag("--smart-form") {
         shell.snapshot_smart_form();

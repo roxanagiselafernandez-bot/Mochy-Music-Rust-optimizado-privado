@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::Duration;
 
-pub const REPO: &str = "ryukeicii/Mochy-Desktop";
+pub const REPO: &str = "roxanagiselafernandez-bot/Mochy-Music-Rust-optimizado-privado";
 
 #[derive(Clone, Debug)]
 pub struct Release {
@@ -259,5 +259,21 @@ mod tests {
         assert!(newer("1.0.0.2", "1.0.0"));
         assert!(!newer("1.0.0", "1.0.0"));
         assert!(!newer("0.9", "1.0.0"));
+        assert!(newer("1.0.8-gena.5", "1.0.8-gena.4") && newer("1.0.8-gena.10", "1.0.8-gena.9"));
+        assert!(!newer("1.0.8-gena.4", "1.0.8-gena.4"));
+    }
+
+    // the zip about to be published, in MOCHY_UPDATE_ZIP, opens the way an update does
+    #[test]
+    #[ignore]
+    fn the_release_zip_has_the_app_inside() {
+        let zip = PathBuf::from(std::env::var("MOCHY_UPDATE_ZIP").expect("MOCHY_UPDATE_ZIP"));
+        assert!(zip.to_string_lossy().contains(platform_words()[0]));
+        let into = std::env::temp_dir().join(format!("mochy-zip-{}", std::process::id()));
+        std::fs::create_dir_all(&into).unwrap();
+        let app = unpack(&zip, &into);
+        let size = app.as_ref().ok().and_then(|p| p.metadata().ok()).map_or(0, |m| m.len());
+        let _ = std::fs::remove_dir_all(&into);
+        assert!(size > 1_000_000, "{app:?}");
     }
 }

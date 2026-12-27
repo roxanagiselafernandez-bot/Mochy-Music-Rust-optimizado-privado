@@ -103,6 +103,8 @@ fn open_on(device: &cpal::Device, shared: Arc<Shared>, make_ring: &mut impl FnMu
     let device_name = device.description().ok().map(|d| d.name().to_string());
     let mut lab = (channels == 2).then(|| super::lab::Processor::new(rate, device_name.clone().unwrap_or_default(), speaker));
     let mut stretch = super::speed::Stretch::new(rate, channels);
+    let mut slide = super::duck::Slide::new(rate);
+    let mut limiter = super::limiter::Limiter::new(rate, channels);
     // frames taken out of the ring since it was made, played or dropped, matching the decoder's count of frames put in
     let mut consumed: u64 = 0;
 
@@ -118,6 +120,7 @@ fn open_on(device: &cpal::Device, shared: Arc<Shared>, make_ring: &mut impl FnMu
             }
             consumed += (queued / ch) as u64;
             stretch.clear();
+            limiter.clear();
             shared.played.store(0, Ordering::Release);
             shared.flush.store(false, Ordering::Release);
         }
@@ -170,6 +173,8 @@ fn open_on(device: &cpal::Device, shared: Arc<Shared>, make_ring: &mut impl FnMu
         if let Some(lab) = &mut lab {
             lab.follow(&shared.lab, &mut out[..n]);
         }
+        slide.process(super::duck::gain(), &mut out[..n], ch);
+        limiter.process(&mut out[..n]);
         out[n..].fill(0.0);
         gain = target_gain;
         // the next song starts somewhere in these frames, and from there on the position counts it

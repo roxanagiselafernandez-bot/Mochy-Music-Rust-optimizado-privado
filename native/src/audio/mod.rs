@@ -1,9 +1,11 @@
 // playback, the song downloads into memory, a decoder thread turns it into samples and the speaker plays them from a ring
 
 mod decode;
+pub mod duck;
 pub mod eq;
 pub mod fx_more;
 pub mod lab;
+mod limiter;
 pub mod mixer;
 mod output;
 mod speed;
@@ -539,14 +541,24 @@ impl Player {
     }
 }
 
-// loudness evening, louder songs come down and quiet ones up a little, within limits
+// youtube's reference is so low that nearly every song came down to half, this much of it is given back
+const EVENING_LIFT_DB: f32 = 6.0;
+
+// loudness evening, louder songs come down and quiet ones up a little, within limits. the limiter holds any peak
 fn evening(loudness_db: Option<f64>) -> f32 {
-    loudness_db.map_or(1.0, |db| 10f32.powf(-db as f32 / 20.0).clamp(0.18, 1.4))
+    loudness_db.map_or(1.0, |db| 10f32.powf((EVENING_LIFT_DB - db as f32) / 20.0).clamp(0.18, 1.4))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_loud_song_keeps_most_of_its_level_and_songs_still_match() {
+        assert!(evening(Some(7.0)) > 0.85);
+        assert!((evening(Some(7.0)) / evening(Some(10.0)) - 10f32.powf(3.0 / 20.0)).abs() < 0.01);
+        assert_eq!(evening(None), 1.0);
+    }
 
     /// Plays through the real sound card, muted: run by hand with --ignored.
     #[test]

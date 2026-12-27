@@ -97,7 +97,7 @@ fn entries(shell: &Shell) -> Vec<Entry> {
         ("Show the lyrics", "Ctrl+L", Command::Lyrics),
         ("New playlist", "", Command::NewPlaylist),
         ("New smart playlist", "", Command::NewSmartPlaylist),
-        ("Import a playlist (Spotify / CSV)", "", Command::ImportPlaylist),
+        ("Import a playlist (Spotify / YouTube / CSV)", "", Command::ImportPlaylist),
     ];
     let mut list: Vec<Entry> = fixed.into_iter().map(|(label, hint, command)| Entry { label: crate::i18n::tr_str(label).to_string(), hint, command }).collect();
     if let Some(snap) = shell.library.snapshot() {

@@ -22,6 +22,7 @@ const LABEL_H: f32 = 16.0;
 const FIELD_H: f32 = 44.0;
 const BUTTON_H: f32 = 46.0;
 const HEIGHT: f32 = PAD * 2.0 + HEAD_H + 14.0 + CARD + 18.0 + (LABEL_H + 6.0 + FIELD_H) * 2.0 + 14.0 + 18.0 + BUTTON_H;
+const IMPORT_H: f32 = 48.0;
 
 // the phone's name for a playlist that hasn't got one yet, drawn on the style covers
 const UNTITLED: &str = "My playlist";
@@ -143,6 +144,12 @@ pub(super) fn draw(shell: &mut Shell, ui: &mut Ui, scene: &mut Scene, text_syste
     let (name_field, _, name_done) = text_field(ui, id("pf-name"), &mut shell.playlist_form.name, TextFieldOpts { placeholder: "Name your playlist", max_len: 60, height: FIELD_H, radius: 16.0, ..TextFieldOpts::default() });
     let (about_field, _, about_done) = text_field(ui, id("pf-about"), &mut shell.playlist_form.description, TextFieldOpts { placeholder: "What is it about?", max_len: 200, height: FIELD_H, radius: 16.0, ..TextFieldOpts::default() });
     let ready = !shell.playlist_form.name.trim().is_empty();
+    // a playlist started from picked songs already has what goes in it
+    let can_import = !shell.playlist_form.editing && shell.playlist_form.songs.is_empty();
+    if ui.clicked(id("pf-import")) {
+        shell.playlist_form.close();
+        shell.import_sheet.open();
+    }
     if ready && (name_done || about_done || ui.clicked(id("pf-save"))) {
         submit(shell);
     }
@@ -208,7 +215,11 @@ pub(super) fn draw(shell: &mut Shell, ui: &mut Ui, scene: &mut Scene, text_syste
         .child(label("Description").margin(14.0, 0.0, 6.0, 4.0))
         .child(about_field)
         .child(div().h(18.0))
-        .child(button);
-    let rect = Rect::new(((w - WIDTH) * 0.5).max(16.0), ((h - HEIGHT) * 0.5).max(16.0), WIDTH, HEIGHT);
-    ui.render(scene, text_system, panel(id("pf-panel"), open, 0.0, WIDTH, HEIGHT, PAD, blur_enabled(&shell.settings)).child(body), rect);
+        .child(button)
+        .child_if(can_import, || {
+            row().h(IMPORT_H).pad(10.0, 0.0, 0.0, 0.0).justify_center().child(super::settings::action_pill(ui, id("pf-import"), "Import from Spotify, YouTube or a CSV", false, false))
+        });
+    let height = if can_import { HEIGHT + IMPORT_H } else { HEIGHT };
+    let rect = Rect::new(((w - WIDTH) * 0.5).max(16.0), ((h - height) * 0.5).max(16.0), WIDTH, height);
+    ui.render(scene, text_system, panel(id("pf-panel"), open, 0.0, WIDTH, height, PAD, blur_enabled(&shell.settings)).child(body), rect);
 }

@@ -1388,7 +1388,7 @@ impl InnerTube {
             })
             .collect();
 
-        // aac in mp4 wins whenever there is one, and webm opus is only the fallback for a client that offers no mp4
+        // opus wins whenever there is one: at the same size youtube's aac has nothing above 16 kHz, and opus goes on to 20
         audio.sort_by_key(|f| {
             let is_mp4 = f
                 .get("mimeType")
@@ -1396,7 +1396,7 @@ impl InnerTube {
                 .unwrap_or_default()
                 .starts_with("audio/mp4");
             let bitrate = f.get("bitrate").int().unwrap_or(0);
-            (if is_mp4 { 1 } else { 0 }, bitrate)
+            (!is_mp4, bitrate)
         });
 
         let tier = quality.unwrap_or(if prefer_high_quality { "high" } else { "low" });
@@ -2072,6 +2072,36 @@ mod tests {
             for id in ["e5HWkHhnvug", "T0Ry1m0Blug"] {
                 let answer = innertube.stream(id, true).await;
                 assert!(answer.is_ok(), "session {round}, {id}: {:?}", answer.err());
+            }
+        }
+    }
+
+    // prints what youtube offers for each song in MOCHY_IDS, and saves every format into MOCHY_FORMATS_DIR to compare by ear or by spectrum
+    #[tokio::test]
+    #[ignore]
+    async fn live_formats_on_offer() {
+        let dir = std::path::PathBuf::from(std::env::var("MOCHY_FORMATS_DIR").expect("MOCHY_FORMATS_DIR"));
+        let innertube = InnerTube::new();
+        for id in std::env::var("MOCHY_IDS").expect("MOCHY_IDS").split(',') {
+            innertube.stream(id, true).await.expect("the song has a link");
+            let answer = innertube.player_with_retry(&YouTubeClient::VISION_OS, id).await.expect("the player answers");
+            println!("{id} loudness {:?}", answer.get("playerConfig").get("audioConfig").get("loudnessDb").double());
+            for f in answer.get("streamingData").get("adaptiveFormats").array() {
+                let mime = f.get("mimeType").string().unwrap_or_default();
+                if !mime.starts_with("audio/") {
+                    continue;
+                }
+                let itag = f.get("itag").int().unwrap_or(0);
+                let size: u64 = f.get("contentLength").string().and_then(|s| s.parse().ok()).unwrap_or(0);
+                println!("  {itag} {mime} {:?} bps {size} bytes, loudness {:?}", f.get("bitrate").int(), f.get("loudnessDb").double());
+                let Some(url) = f.get("url").string() else { continue };
+                let mut bytes = Vec::new();
+                while (bytes.len() as u64) < size {
+                    let to = (bytes.len() as u64 + 900_000).min(size) - 1;
+                    let part = innertube.play_http().get(&url).header("Range", format!("bytes={}-{to}", bytes.len())).header("User-Agent", YouTubeClient::VISION_OS.user_agent).send().await.expect("a part").error_for_status().expect("a part");
+                    bytes.extend(part.bytes().await.expect("a part"));
+                }
+                let _ = std::fs::write(dir.join(format!("{id}_{itag}")), bytes);
             }
         }
     }

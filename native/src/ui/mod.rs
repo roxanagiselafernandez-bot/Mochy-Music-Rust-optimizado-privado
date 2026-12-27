@@ -17,7 +17,7 @@ pub use input::Input;
 #[allow(unused_imports)]
 pub use layout::{col, div, icon, image, paint, row, text, text_paint, text_raw, El, IntoText, Painter};
 
-use crate::gfx::{Rect, Scene, TextSystem};
+use crate::gfx::{Rect, Scene, TextStyle, TextSystem};
 use std::any::Any;
 use std::collections::HashMap;
 use std::ops::Range;
@@ -122,6 +122,11 @@ pub struct Ui {
     clicked: Option<Id>,
     focused: Option<Id>,
     selected_text: Option<Id>,
+    // where the next letter goes in the focused field, in bytes, and how far right that sits on screen
+    caret: usize,
+    caret_x: f32,
+    // the focused field's words, measured on the next render, with where a click landed in them
+    field: Option<(String, TextStyle, Option<f32>)>,
     // what a right click landed on this frame
     context: Option<Id>,
     // a sideways two finger swipe nothing else took, how far it's gone, when it last moved, and whether it already went back
@@ -166,6 +171,9 @@ impl Ui {
             clicked: None,
             focused: None,
             selected_text: None,
+            caret: usize::MAX,
+            caret_x: 0.0,
+            field: None,
             context: None,
             swipe: 0.0,
             swipe_at: 0.0,
@@ -350,7 +358,17 @@ impl Ui {
         self.clicked.and_then(|id| self.rect(id))
     }
 
+    // hands the focused field's words over to be measured, and gives back where its cursor stands
+    pub(crate) fn place_caret(&mut self, id: Id, value: &str, style: TextStyle, left: f32) -> f32 {
+        let click = (self.active == Some(id) && self.input.pressed).then_some(self.input.pointer).flatten().map(|(x, _)| x - left);
+        self.field = Some((value.to_string(), style, click));
+        self.caret_x
+    }
+
     pub fn focus(&mut self, id: Id) {
+        if self.focused != Some(id) {
+            self.caret = usize::MAX;
+        }
         self.focused = Some(id);
         self.selected_text = None;
     }
@@ -375,8 +393,7 @@ impl Ui {
     // focus, selection edits and enter for a one line text field, giving back whether it changed and whether it was submitted
     pub fn edit_text(&mut self, id: Id, value: &mut String, max_len: usize, digits_only: bool) -> (bool, bool) {
         if self.active == Some(id) && self.input.pressed {
-            self.focused = Some(id);
-            self.selected_text = None;
+            self.focus(id);
         }
         if self.focused != Some(id) {
             return (false, false);
@@ -397,6 +414,16 @@ impl Ui {
         }
 
         let mut changed = false;
+        // the words can change from outside, like a cleared search, so the cursor is put back inside them
+        let mut caret = caret_in(value, self.caret);
+        if self.input.caret_by != 0 {
+            caret = match (selected.take(), self.input.caret_by) {
+                (Some(all), -1) => all.start,
+                (Some(all), 1) => all.end,
+                (_, by) => walked(value, caret, by),
+            };
+            self.selected_text = None;
+        }
 
         #[cfg(not(target_os = "android"))]
         if self.input.copy || self.input.cut {
@@ -406,16 +433,22 @@ impl Ui {
                     let edited = apply_text_edit(value, Some(range), "", usize::MAX, false);
                     changed |= edited != *value;
                     *value = edited;
+                    caret = 0;
                     selected = None;
                     self.selected_text = None;
                 }
             }
         }
 
-        if self.input.backspace {
-            let edited = backspaced_text(value, selected.clone());
+        if self.input.backspace || self.input.delete {
+            let gone = selected.clone().unwrap_or_else(|| {
+                let other = walked(value, caret, if self.input.backspace { -1 } else { 1 });
+                caret.min(other)..caret.max(other)
+            });
+            let edited = apply_text_edit(value, Some(gone.clone()), "", usize::MAX, false);
             if edited != *value {
                 *value = edited;
+                caret = gone.start;
                 changed = true;
                 selected = None;
                 self.selected_text = None;
@@ -423,7 +456,10 @@ impl Ui {
         }
         if !self.input.typed.is_empty() {
             let typed = std::mem::take(&mut self.input.typed);
-            let edited = apply_text_edit(value, selected.clone(), &typed, max_len, digits_only);
+            let range = selected.clone().unwrap_or(caret..caret);
+            let after = value.len() - range.end;
+            let edited = apply_text_edit(value, Some(range), &typed, max_len, digits_only);
+            caret = edited.len() - after;
             changed |= edited != *value;
             *value = edited;
             if selected.is_some() {
@@ -433,7 +469,10 @@ impl Ui {
         }
         if self.input.paste {
             if let Some(text) = crate::system::paste_text() {
-                let edited = apply_text_edit(value, selected.clone(), &text, max_len, digits_only);
+                let range = selected.clone().unwrap_or(caret..caret);
+                let after = value.len() - range.end;
+                let edited = apply_text_edit(value, Some(range), &text, max_len, digits_only);
+                caret = edited.len() - after;
                 changed |= edited != *value;
                 *value = edited;
                 if selected.is_some() {
@@ -441,6 +480,7 @@ impl Ui {
                 }
             }
         }
+        self.caret = caret;
         let submitted = self.input.enter;
         (changed, submitted)
     }
@@ -583,6 +623,17 @@ impl Ui {
     }
 
     pub fn render(&mut self, scene: &mut Scene, text: &mut TextSystem, root: El<'_>, rect: Rect) {
+        if let Some((value, mut style, click)) = self.field.take() {
+            style.max_width = None;
+            // a cursor at the end of a cut sits after its last letter, trailing spaces included
+            let bar = text.measure("|", &style).0;
+            let mut x_at = |at: usize| text.measure(&format!("{}|", &value[..at]), &style).0 - bar;
+            if let Some(x) = click {
+                let ends = value.char_indices().map(|(i, _)| i).chain([value.len()]);
+                self.caret = ends.min_by(|a, b| (x_at(*a) - x).abs().total_cmp(&(x_at(*b) - x).abs())).unwrap_or(0);
+            }
+            self.caret_x = x_at(caret_in(&value, self.caret));
+        }
         let mut painter = Painter { scene, text, icons: &self.icons };
         self.engine.run(root, rect, &mut painter, &mut self.next_hits, &mut self.scrolls);
     }
@@ -627,6 +678,24 @@ fn select_all_range(value: &str) -> Option<Range<usize>> {
     (!value.is_empty()).then_some(0..value.len())
 }
 
+// the nearest place a cursor can stand, never inside a letter
+fn caret_in(value: &str, at: usize) -> usize {
+    let mut at = at.min(value.len());
+    while !value.is_char_boundary(at) {
+        at -= 1;
+    }
+    at
+}
+
+fn walked(value: &str, at: usize, by: isize) -> usize {
+    match by {
+        isize::MIN => 0,
+        isize::MAX => value.len(),
+        by if by < 0 => value[..at].char_indices().next_back().map_or(0, |(i, _)| i),
+        _ => value[at..].chars().next().map_or(at, |c| at + c.len_utf8()),
+    }
+}
+
 fn apply_text_edit(
     value: &str,
     selected: Option<Range<usize>>,
@@ -644,16 +713,6 @@ fn apply_text_edit(
         .take(available)
         .collect();
     format!("{prefix}{insertion}{suffix}")
-}
-
-fn backspaced_text(value: &str, selected: Option<Range<usize>>) -> String {
-    let selected = selected.or_else(|| {
-        value
-            .char_indices()
-            .next_back()
-            .map(|(start, ch)| start..start + ch.len_utf8())
-    });
-    apply_text_edit(value, selected, "", usize::MAX, false)
 }
 
 #[cfg(test)]
@@ -691,6 +750,49 @@ mod tests {
             apply_text_edit("search", Some(0..6), "music", 80, false),
             "music"
         );
+    }
+
+    #[test]
+    fn typing_and_deleting_happen_where_the_cursor_is() {
+        let me = id("field");
+        let mut ui = Ui::new();
+        let mut value = "café azul".to_string();
+        ui.focus(me);
+        ui.caret = "café".len();
+        ui.input.typed = "s".into();
+        ui.edit_text(me, &mut value, 80, false);
+        assert_eq!(value, "cafés azul");
+        ui.input.typed.clear();
+        ui.input.backspace = true;
+        ui.edit_text(me, &mut value, 80, false);
+        ui.edit_text(me, &mut value, 80, false);
+        assert_eq!(value, "caf azul");
+        ui.input.end_frame();
+        ui.input.delete = true;
+        ui.edit_text(me, &mut value, 80, false);
+        assert_eq!(value, "cafazul");
+        ui.input.end_frame();
+        ui.input.caret_by = isize::MIN;
+        ui.edit_text(me, &mut value, 80, false);
+        assert_eq!(ui.caret, 0);
+        value.clear();
+        ui.input.end_frame();
+        ui.caret = 5;
+        ui.input.typed = "x".into();
+        ui.edit_text(me, &mut value, 80, false);
+        assert_eq!(value, "x");
+    }
+
+    #[test]
+    fn a_click_puts_the_cursor_between_the_nearest_letters() {
+        let mut ui = Ui::new();
+        let mut text = TextSystem::new();
+        let style = crate::theme::font(14.0, crate::theme::TEXT);
+        let x = text.measure("hola ", &style).0;
+        ui.field = Some(("hola mundo".into(), style, Some(x + 4.0)));
+        ui.render(&mut Scene::default(), &mut text, div(), Rect::new(0.0, 0.0, 10.0, 10.0));
+        assert!((4..=6).contains(&ui.caret), "{}", ui.caret);
+        assert!(ui.caret_x > 0.0);
     }
 
     #[test]

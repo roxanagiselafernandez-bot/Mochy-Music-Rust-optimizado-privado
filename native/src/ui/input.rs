@@ -25,6 +25,9 @@ pub struct Input {
     // keyboard input since the last frame, used when a text field has focus
     pub typed: String,
     pub backspace: bool,
+    pub delete: bool,
+    // how many letters the text cursor walks, isize::MIN and MAX for the ends
+    pub caret_by: isize,
     pub enter: bool,
     pub escape: bool,
     pub paste: bool,
@@ -89,6 +92,8 @@ impl Input {
         self.swipe_y = 0.0;
         self.typed.clear();
         self.backspace = false;
+        self.delete = false;
+        self.caret_by = 0;
         self.enter = false;
         self.escape = false;
         self.paste = false;

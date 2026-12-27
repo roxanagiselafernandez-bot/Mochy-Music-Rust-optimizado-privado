@@ -166,20 +166,20 @@ pub fn text_field<'a>(ui: &mut Ui, me: Id, value: &mut String, opts: TextFieldOp
         None => Color::WHITE.with_alpha(0.10 + 0.03 * h * (1.0 - focus_t) + 0.05 * focus_t),
     };
     let caret_on = focused && ((ui.time() * 2.0) as i32 % 2 == 0);
+    let mut caret = None;
     let content = if value.is_empty() {
         let placeholder = crate::i18n::tr(opts.placeholder.into());
         let label = if caret_on { format!("|{placeholder}") } else { placeholder.into_owned() };
         text(label, font(opts.font_size, Color::WHITE.with_alpha(0.42 + 0.08 * focus_t)).tracking(0.0).lines(1))
     } else {
-        let shown = if caret_on && !selected {
-            format!("{value}|")
-        } else {
-            value.clone()
-        };
-        let content = text(
-            shown,
-            font(opts.font_size, TEXT).tracking(opts.tracking).lines(1),
-        );
+        let style = font(opts.font_size, TEXT).tracking(opts.tracking).lines(1);
+        let left = ui.rect(me).map_or(0.0, |r| r.x) + opts.px + if opts.icon.is_some() { opts.icon_size + 10.0 } else { 0.0 };
+        if focused {
+            // shortcut: text wider than the field is cut instead of scrolled, scroll it if long links get edited by hand
+            let x = ui.place_caret(me, value, style.clone(), left);
+            caret = (caret_on && !selected).then_some(x);
+        }
+        let content = text(value.clone(), style);
         if selected {
             content.bg(Color::WHITE.with_alpha(0.24)).radius(2.0)
         } else {
@@ -201,7 +201,13 @@ pub fn text_field<'a>(ui: &mut Ui, me: Id, value: &mut String, opts: TextFieldOp
     if let Some(ic) = opts.icon {
         field = field.child(icon(ic, opts.icon_size, Color::WHITE.with_alpha(0.52 + 0.22 * focus_t)));
     }
-    field = field.child(div().grow(1.0).min_w(0.0).child(content));
+    field = field.child(
+        div()
+            .grow(1.0)
+            .min_w(0.0)
+            .child(content)
+            .child_opt(caret.map(|x| div().absolute(Some(0.0), None, Some(0.0), Some(0.0)).w(1.5).offset(x, 0.0).bg(TEXT))),
+    );
     if opts.clearable && !value.is_empty() {
         field = field.child(icon_button(ui, clear_id, "close", (11.0, 11.0), 22.0, 0.7));
     }

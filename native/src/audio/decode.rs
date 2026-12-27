@@ -43,6 +43,9 @@ struct Session {
     resampler: Option<Fft<f32>>,
     // decoded stereo waiting to fill a resampler chunk
     pending: Vec<f32>,
+    // how many frames one tick of the file's clock lasts, webm counts in milliseconds and m4a in frames
+    tick_frames: f64,
+    in_rate: f64,
     // frames to throw away after a seek, which lands a little before where it was asked to
     skip: u64,
     scratch: Vec<f32>,
@@ -392,6 +395,7 @@ fn open(buffer: Arc<StreamBuffer>, out_rate: u32) -> Result<Session, String> {
         .make_audio_decoder(&params, &AudioDecoderOptions::default())
         .map_err(|_| "This song comes in a format the app can't play yet.".to_string())?;
     let in_rate = params.sample_rate.unwrap_or(44_100);
+    let tick_frames = track.time_base.map_or(1.0, |tb| tb.numer.get() as f64 / tb.denom.get() as f64 * in_rate as f64);
     let channels = params.channels.as_ref().map(|c| c.count()).filter(|&n| n > 0);
     let meta = super::DecodedMeta {
         codec: Some(decoder.codec_info().short_name.to_uppercase()),
@@ -406,14 +410,26 @@ fn open(buffer: Arc<StreamBuffer>, out_rate: u32) -> Result<Session, String> {
     } else {
         Some(Fft::<f32>::new(in_rate as usize, out_rate as usize, CHUNK, 2, FixedSync::Input).map_err(|_| "Couldn't match the speaker's sample rate.".to_string())?)
     };
-    Ok(Session { format, decoder, track: track_id, meta, resampler, pending: Vec::new(), skip: 0, scratch: Vec::new() })
+    Ok(Session { format, decoder, track: track_id, meta, resampler, pending: Vec::new(), tick_frames, in_rate: in_rate as f64, skip: 0, scratch: Vec::new() })
 }
 
 impl Session {
     fn seek(&mut self, seconds: f64) {
-        let Some(time) = Time::try_from_secs_f64(seconds.max(0.0)) else { return };
-        if let Ok(seeked) = self.format.seek(SeekMode::Accurate, SeekTo::Time { time, track_id: Some(self.track) }) {
-            self.skip = seeked.required_ts.get().saturating_sub(seeked.actual_ts.get()) as u64;
+        let wanted = seconds.max(0.0);
+        let mut ask = wanted;
+        for _ in 0..3 {
+            let Some(time) = Time::try_from_secs_f64(ask) else { return };
+            let Ok(seeked) = self.format.seek(SeekMode::Accurate, SeekTo::Time { time, track_id: Some(self.track) }) else { break };
+            let late = seeked.actual_ts.get().saturating_sub(seeked.required_ts.get()) as f64 * self.tick_frames / self.in_rate + ask - wanted;
+            // landing before it leaves frames to throw away, and landing after it leaves none
+            self.skip = (-late * self.in_rate).max(0.0) as u64;
+            // some webm files land a whole cluster too far, so it's asked for that much earlier
+            if late < 0.1 || ask == 0.0 {
+                break;
+            }
+            ask = (ask - late).max(0.0);
+            // the packet it stopped at stays in hand and would answer the next try
+            let _ = self.format.next_packet();
         }
         self.decoder.reset();
         self.pending.clear();
@@ -606,5 +622,31 @@ mod tests {
         d.obey(Command::Stop);
         d.obey(Command::Seek(0.0));
         assert!(d.current.is_none());
+    }
+
+    // youtube's opus comes in webm, whose clock and landing spots are nothing like an m4a's
+    #[test]
+    fn a_webm_goes_on_from_where_it_jumped() {
+        let song = include_bytes!("testdata/tone.webm");
+        let buffer = StreamBuffer::new();
+        buffer.set_total(song.len() as u64);
+        buffer.push(song);
+        buffer.finish(true);
+        let mut s = open(buffer, 48_000).unwrap();
+        s.next_stereo();
+        for at in [6.0, 2.0, 9.0, 0.0] {
+            s.seek(at);
+            let mut frames = 0;
+            while let Some(part) = s.next_stereo() {
+                frames += part.len() / 2;
+            }
+            let left = (12.0 - at) * 48_000.0;
+            assert!((frames as f64 - left).abs() < 48_000.0 * 0.08, "from {at} s there were {frames} frames, not {left}");
+            // the end of the file leaves the reader spent, the player opens it again
+            let again = StreamBuffer::new();
+            again.push(song);
+            again.finish(true);
+            s = open(again, 48_000).unwrap();
+        }
     }
 }

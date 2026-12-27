@@ -107,6 +107,7 @@ pub(crate) const SEARCH_INDEX: &[SearchEntry] = &[
     SearchEntry { title: "Equalizer", keywords: "eq bands presets preamp", cat: Category::AudioLab, sub: Some("eq") },
     SearchEntry { title: "Audio Quality", keywords: "bitrate auto high low stream", cat: Category::AudioLab, sub: Some("quality") },
     SearchEntry { title: "Even out songs", keywords: "normalize loudness volume", cat: Category::Playback, sub: None },
+    SearchEntry { title: "Turn down during calls", keywords: "discord call duck volume whatsapp teams zoom", cat: Category::Playback, sub: None },
     SearchEntry { title: "Pause when muted", keywords: "mute pause", cat: Category::Playback, sub: None },
     SearchEntry { title: "Save last state", keywords: "remember queue restart", cat: Category::Playback, sub: None },
     SearchEntry { title: "Keep shuffle on", keywords: "persistent shuffle", cat: Category::Playback, sub: None },
@@ -418,6 +419,11 @@ pub(crate) fn high_quality_stream(s: &AppSettings) -> bool {
         return false;
     }
     s.audio_quality != "low" && s.high_quality_audio
+}
+
+// whether the music goes down in a call, only while someone talks or the whole call, and how much of it is left
+pub(crate) fn calls(s: &AppSettings) -> (bool, bool, f32) {
+    (pref_bool(s, &["calls", "duck"], true), pref_bool(s, &["calls", "onlyVoices"], false), pref_f32(s, &["calls", "level"], 30.0).clamp(0.0, 100.0) / 100.0)
 }
 
 pub(crate) fn autoplay_enabled(s: &AppSettings) -> bool {

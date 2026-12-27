@@ -56,6 +56,7 @@ pub enum LibraryAction {
     Menu(YTItem),
     // the new playlist tile, which opens the playlist sheet
     NewPlaylist,
+    ImportPlaylist,
     // the smart playlist button, which opens the rules sheet
     NewSmartPlaylist,
     TogglePin(String),
@@ -153,7 +154,7 @@ impl LibraryPage {
             }
             // playing and the song menu are the shell's to do
             // the shell answers these itself
-            LibraryAction::Play(..) | LibraryAction::Menu(_) | LibraryAction::NewPlaylist | LibraryAction::NewSmartPlaylist => None,
+            LibraryAction::Play(..) | LibraryAction::Menu(_) | LibraryAction::NewPlaylist | LibraryAction::ImportPlaylist | LibraryAction::NewSmartPlaylist => None,
         }
     }
 
@@ -167,6 +168,9 @@ impl LibraryPage {
         // the new playlist field is the one thing here that types, so it goes before the page borrows the rest
         if ui.clicked(id("lib-new")) || ui.clicked(id("lib-new-header")) {
             action = LibraryAction::NewPlaylist;
+        }
+        if ui.clicked(id("lib-import")) {
+            action = LibraryAction::ImportPlaylist;
         }
         if ui.clicked(id("lib-new-smart")) {
             action = LibraryAction::NewSmartPlaylist;
@@ -198,6 +202,22 @@ impl LibraryPage {
             .scale(new_h_press)
             .child(icon("plus", 13.0, TEXT))
             .child(text("New playlist", bold(13.0, TEXT)));
+        let import_id = id("lib-import");
+        let import_lit = hover(ui, import_id);
+        let import_press = bounce(ui, import_id, 1.0, 0.96);
+        let import_btn = row()
+            .id(import_id)
+            .h(38.0)
+            .px(16.0)
+            .gap(6.0)
+            .radius(19.0)
+            .align_center()
+            .no_shrink()
+            .bg(SURFACE.lerp(SURFACE_HOVER, import_lit))
+            .stroke(1.0, BORDER_SUBTLE)
+            .scale(import_press)
+            .child(icon("download", 13.0, TEXT))
+            .child(text("Import", bold(13.0, TEXT)));
         let smart_id = id("lib-new-smart");
         let smart_lit = hover(ui, smart_id);
         let smart_press = bounce(ui, smart_id, 1.0, 0.96);
@@ -222,7 +242,7 @@ impl LibraryPage {
             .gap(10.0)
             .margin(16.0, 0.0, 0.0, 0.0)
             .child(filter_capsule(ui, "lib-chip", &FILTERS, this.filter))
-            .child(row().gap(8.0).child(smart_btn).child(new_btn));
+            .child(row().gap(8.0).child(import_btn).child(smart_btn).child(new_btn));
         page = page.child(header_row).child(toolbar);
         let Some(snap) = &this.snapshot else {
             return (div().w_full().h_full().child(page.child(skeleton_grid())), action);

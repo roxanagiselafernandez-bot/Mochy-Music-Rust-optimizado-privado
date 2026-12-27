@@ -3,8 +3,9 @@
 
 use super::shelves::Frame;
 use crate::theme::{bold, font, BORDER_SUBTLE, SURFACE, SURFACE_HOVER, TEXT, TEXT_SECONDARY, TEXT_TERTIARY};
-use crate::ui::{col, div, id, id_at, row, text, text_raw, El, Ui};
-use crate::widgets::hover;
+use crate::ui::{col, div, id, icon, id_at, row, text, text_raw, El, Ui};
+use crate::gfx::Color;
+use crate::widgets::{bounce, hover};
 use mochy_core::library::stats::ListeningStats;
 
 const GAP: f32 = 12.0;
@@ -32,7 +33,7 @@ fn one_line(size: f32, color: crate::gfx::Color, strong: bool) -> crate::gfx::Te
 }
 
 /// the page, and which of the top songs was clicked, to play from there
-pub fn view<'a>(ui: &mut Ui, stats: Option<&'a ListeningStats>, frame: &Frame) -> (El<'a>, Option<usize>) {
+pub fn view<'a>(ui: &mut Ui, stats: Option<&'a ListeningStats>, year: Option<i32>, frame: &Frame) -> (El<'a>, Option<usize>) {
     let width = frame.width - frame.content_x - frame.gutter;
     let mut page = col()
         .scroll_y(id("stats"))
@@ -63,6 +64,26 @@ pub fn view<'a>(ui: &mut Ui, stats: Option<&'a ListeningStats>, frame: &Frame) -
         .child(number(duration(stats.minutes), "listened"))
         .child(number(days(stats.streak), "in a row now"))
         .child(number(days(stats.best_streak), "best run"));
+
+    // the way into the year's story
+    let story = year.map(|year| {
+        let me = id("stats-wrapped");
+        let press = bounce(ui, me, 1.01, 0.98);
+        let colors = Color::hex(0x7C3AED).lerp(Color::WHITE, 0.08 * hover(ui, me));
+        row()
+            .id(me)
+            .w_full()
+            .pad(20.0, 22.0, 20.0, 22.0)
+            .margin(0.0, 0.0, GAP, 0.0)
+            .radius(16.0)
+            .align_center()
+            .gap(18.0)
+            .scale(press)
+            .bg_vertical(colors, Color::hex(0xBE123C))
+            .child(text_raw(year.to_string(), bold(34.0, Color::WHITE)))
+            .child(col().grow(1.0).min_w(0.0).child(text("Your year in music", bold(17.0, Color::WHITE))).child(text("Your songs, your artist and your hours, told like a story.", font(13.0, Color::WHITE.with_alpha(0.85)))))
+            .child(icon("play", 20.0, Color::WHITE))
+    });
 
     // time per month as bars, the tallest month fills the chart
     let most = stats.months.iter().map(|m| m.minutes).max().unwrap_or(0).max(1);
@@ -111,6 +132,7 @@ pub fn view<'a>(ui: &mut Ui, stats: Option<&'a ListeningStats>, frame: &Frame) -
     }
 
     page = page
+        .child_opt(story)
         .child(numbers)
         .child(heading("Time per month"))
         .child(card().w_full().child(bars))

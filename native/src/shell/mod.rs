@@ -6,6 +6,7 @@ mod audiolab_mixer;
 mod cover_fade;
 mod devices;
 mod guide;
+mod wrapped;
 mod integrations;
 mod lyrics;
 mod lyrics_anim;
@@ -180,6 +181,7 @@ pub struct Shell {
     pub smart_form: smart_form::SmartForm,
     pub palette: palette::Palette,
     pub guide: guide::Guide,
+    pub wrapped: wrapped::Wrapped,
     pub stats: Option<mochy_core::library::stats::ListeningStats>,
     pub downloads: mochy_core::downloads::Summary,
     // this computer's own queue set aside while the player shows the phone it steers
@@ -378,6 +380,7 @@ impl Shell {
             smart_form: smart_form::SmartForm::default(),
             palette: palette::Palette::default(),
             guide: guide::Guide::default(),
+            wrapped: wrapped::Wrapped::default(),
             stats: None,
             downloads: Default::default(),
             steer: None,
@@ -481,6 +484,8 @@ impl Shell {
         romanize::HANGUL.store(settings_prefs::hangul_readings(&self.settings), std::sync::atomic::Ordering::Relaxed);
         self.player.set_eq(settings_prefs::build_eq_settings(&self.settings));
         self.player.set_lab(settings_prefs::build_lab(&self.settings));
+        let (on, only_voices, level) = settings_prefs::calls(&self.settings);
+        crate::audio::duck::set(on, only_voices, level);
         self.player.set_crossfade(settings_prefs::crossfade_secs(&self.settings));
         self.player.set_output(play_on::picked_output(self));
         self.restore_volume();
@@ -801,7 +806,10 @@ impl Shell {
             Reply::Outputs(list) => self.accept_outputs(list),
             Reply::PickedPicture(path) => self.playlist_form.picked(path),
             Reply::PlaylistImport(outcome) => self.import_sheet.accept(outcome),
-            Reply::Stats(stats) => self.stats = Some(stats),
+            Reply::Stats(stats, recap) => {
+                self.stats = Some(stats);
+                self.wrapped.recap = recap;
+            }
             Reply::Downloads(summary) => self.downloads = summary,
             Reply::Toast(msg) => {
                 self.modules.adding = false;
@@ -1445,6 +1453,7 @@ impl Shell {
         onboarding::draw(self, ui, scene, text, m.width, m.height, time);
         import_sheet::draw(self, ui, scene, text, m.width, m.height);
         palette::draw(self, ui, scene, text, m.width, m.height);
+        wrapped::draw(self, ui, scene, text, m.width, m.height);
         guide::draw(self, ui, scene, text, m.width, m.height);
         alert::draw(self, ui, scene, text, m.width, m.height);
         // on a phone the toast floats over the mini player, on desktop just above the bottom player bar
@@ -1509,6 +1518,11 @@ impl Shell {
         if self.profiles.gate {
             return false;
         }
+        // the arrows turn the pages of the year instead of moving the song
+        if self.wrapped.is_open() && matches!(key, "left" | "right") {
+            self.wrapped.step(key == "right");
+            return true;
+        }
         match (key, cmd, alt) {
             (",", true, false) => {
                 if self.settings_ui.open {
@@ -1552,6 +1566,8 @@ impl Shell {
     fn step_back(&mut self) -> bool {
         if self.guide.is_open() {
             guide::finish(self);
+        } else if self.wrapped.is_open() {
+            self.wrapped.close();
         } else if self.palette.is_open() {
             self.palette.close();
         } else if self.import_sheet.is_open() {
@@ -2019,6 +2035,7 @@ impl Shell {
                     LibraryAction::Play(songs, i) => self.play_list(songs, i),
                     LibraryAction::Menu(item) => sheet::open_item(self, item, id("pointer-menu"), ui.input.pointer),
                     LibraryAction::NewPlaylist => playlist_form::open_new(self, Vec::new()),
+                    LibraryAction::ImportPlaylist => self.import_sheet.open(),
                     LibraryAction::NewSmartPlaylist => smart_form::open(self),
                     other => {
                         if let Some(opened) = self.library.handle(other, &self.backend) {
@@ -2029,8 +2046,12 @@ impl Shell {
                 self.follow(picks, ui, clicked_rect);
             }
             Tab::Stats => {
-                let (view, picked) = crate::pages::stats::view(ui, self.stats.as_ref(), &frame);
+                let year = self.wrapped.recap.as_ref().map(|r| r.year);
+                let (view, picked) = crate::pages::stats::view(ui, self.stats.as_ref(), year, &frame);
                 ui.render(scene, text, view, main);
+                if ui.clicked(id("stats-wrapped")) {
+                    self.wrapped.open_at(0);
+                }
                 if let (Some(i), Some(stats)) = (picked, self.stats.as_ref()) {
                     let songs: Vec<_> = stats.top_songs.iter().map(|e| e.song.clone()).collect();
                     self.play_list(songs, i);

@@ -1,4 +1,4 @@
-// bringing a playlist in from another service: paste a public spotify link or pick a csv, then see
+// bringing a playlist in from another service: paste a public spotify or youtube link or pick a csv, then see
 // what came in and look up by hand whatever youtube music didn't have
 
 use super::settings::action_pill;
@@ -10,7 +10,7 @@ use crate::gfx::{Color, Rect, Scene, TextSystem};
 use crate::theme::{bold, font, TEXT, TEXT_SECONDARY, TEXT_TERTIARY};
 use crate::ui::{col, div, icon, id, id_at, row, text, text_raw, Ui};
 use crate::widgets::{hover, text_field, TextFieldOpts};
-use mochy_core::import::{match_yt::query_for, spotify::playlist_id, ImportReport, ImportTrack};
+use mochy_core::import::{is_playlist_link, match_yt::query_for, ImportReport, ImportTrack};
 
 const WIDTH: f32 = 440.0;
 const PAD: f32 = 20.0;
@@ -69,7 +69,7 @@ pub(super) fn snapshot(shell: &mut Shell, link: Option<&str>) {
     shell.import_sheet.open();
     if let Some(link) = link {
         shell.import_sheet.link = link.to_string();
-        start(shell, ImportFrom::Spotify(link.to_string()));
+        start(shell, ImportFrom::Link(link.to_string()));
     }
 }
 
@@ -98,12 +98,12 @@ pub(super) fn draw(shell: &mut Shell, ui: &mut Ui, scene: &mut Scene, text_syste
         ui,
         id("im-link"),
         &mut shell.import_sheet.link,
-        TextFieldOpts { placeholder: "https://open.spotify.com/playlist/…", max_len: 300, height: FIELD_H, radius: 16.0, clearable: true, ..TextFieldOpts::default() },
+        TextFieldOpts { placeholder: "https://music.youtube.com/playlist?list=…", max_len: 300, height: FIELD_H, radius: 16.0, clearable: true, ..TextFieldOpts::default() },
     );
     let link = shell.import_sheet.link.trim().to_string();
-    let valid = playlist_id(&link).is_some();
+    let valid = is_playlist_link(&link);
     if valid && matches!(shell.import_sheet.stage, Stage::Ask) && (submitted || ui.clicked(id("im-fetch"))) {
-        start(shell, ImportFrom::Spotify(link.clone()));
+        start(shell, ImportFrom::Link(link.clone()));
     }
 
     // a song that wasn't found opens the search with its name already typed
@@ -126,10 +126,10 @@ pub(super) fn draw(shell: &mut Shell, ui: &mut Ui, scene: &mut Scene, text_syste
 
     let (body, height) = match &shell.import_sheet.stage {
         Stage::Ask => {
-            let hint = if !link.is_empty() && !valid { "That isn't a Spotify playlist link." } else { "" };
+            let hint = if !link.is_empty() && !valid { "That isn't a public playlist link." } else { "" };
             let fetch = if valid { action_pill(ui, id("im-fetch"), "Fetch", false, true) } else { action_pill(ui, id("im-fetch-off"), "Fetch", false, false).opacity(0.45) };
             let body = col()
-                .child(note("Paste the link of a public Spotify playlist. No login needed: every song is looked up on YouTube Music."))
+                .child(note("Paste the link of a public Spotify or YouTube Music playlist. No login needed."))
                 .child(field)
                 .child(text(hint, font(12.0, TEXT_TERTIARY)).h(16.0).margin(6.0, 0.0, 10.0, 4.0))
                 .child(row().gap(10.0).child(fetch).child(action_pill(ui, id("im-csv"), "Choose a CSV file", false, false)));

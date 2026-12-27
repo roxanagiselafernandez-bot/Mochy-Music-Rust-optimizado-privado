@@ -1,8 +1,8 @@
-// the quick tour shown on the very first start: a light on five real places of the app, one line each,
+// the quick tour shown on the very first start: a light on real places of the app, one line each,
 // and a way out on every step. it can be seen again from settings.
 
 use super::settings::action_pill;
-use super::settings_prefs::{blur_enabled, pref_bool, set_pref};
+use super::settings_prefs::{blur_enabled, pref_f32, set_pref};
 use super::sheet::panel;
 use super::Shell;
 use crate::gfx::{Color, Rect, Scene, TextSystem};
@@ -17,13 +17,19 @@ const GAP: f32 = 16.0;
 const MARGIN: f32 = 16.0;
 
 // the element the light falls on, a title and a line about it
-const STEPS: [(&str, &str, &str); 5] = [
+const STEPS: [(&str, &str, &str); 8] = [
     ("nav-search", "Find any song", "Search by name, artist or even a piece of the lyrics."),
     ("nav-library", "Your music lives here", "Likes, playlists and downloads, all in one place."),
-    ("rail-new", "Bring your Spotify playlists", "Press Ctrl+K, type \"import\" and paste the playlist's public link."),
+    ("rail-new", "Bring your playlists", "Press the plus, pick \"Import from Spotify, YouTube or a CSV\" and paste the playlist's public link."),
     ("pill-body", "Open the player", "Click the cover to make it big. AudioLab is in there: 8D, reverb and speed."),
+    ("pill-queue", "What plays next", "See the queue and drag songs to change their order. Repeat and shuffle are right beside it."),
+    ("nav-stats", "Your numbers", "What you play the most, and your year in music told like a story. Counted only on this computer."),
+    ("rail-settings", "Quieter during calls", "On Discord or another call, the music goes down by itself. Choose how much in Settings, Playback."),
     ("rail-settings", "Make it yours", "Language, sound and looks. Ctrl+K also finds anything in the app."),
 ];
+
+// goes up when the tour has something new to show, so people who saw an older one get it once more
+const VERSION: f32 = 2.0;
 
 #[derive(Default)]
 pub struct Guide {
@@ -46,15 +52,15 @@ impl Guide {
 
 // called when the settings arrive, starts the tour once in the app's life
 pub(super) fn maybe_start(shell: &mut Shell) {
-    if std::mem::take(&mut shell.guide.auto) && !pref_bool(&shell.settings, &["guide", "seen"], false) {
+    if std::mem::take(&mut shell.guide.auto) && pref_f32(&shell.settings, &["guide", "version"], 0.0) < VERSION {
         shell.guide.start_at(0);
     }
 }
 
 pub(super) fn finish(shell: &mut Shell) {
     shell.guide.step = None;
-    if !pref_bool(&shell.settings, &["guide", "seen"], false) {
-        set_pref(&mut shell.settings, &["guide", "seen"], json!(true));
+    if pref_f32(&shell.settings, &["guide", "version"], 0.0) < VERSION {
+        set_pref(&mut shell.settings, &["guide", "version"], json!(VERSION));
         shell.backend.update_settings(shell.settings.clone());
     }
 }
