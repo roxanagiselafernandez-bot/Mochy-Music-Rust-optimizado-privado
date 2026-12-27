@@ -1,7 +1,7 @@
 // typed access to AppSettings and its shared prefs json, so saved settings keep the same shape they always had
 
 use crate::audio::eq::{Band, BandKind, EqSettings};
-use crate::audio::fx::FxSettings;
+use crate::audio::lab::Lab;
 use crate::gfx::BlurQuality;
 use mochy_core::library::AppSettings;
 use serde_json::{json, Value};
@@ -131,7 +131,7 @@ pub(crate) const SEARCH_INDEX: &[SearchEntry] = &[
     SearchEntry { title: "Distance blur", keywords: "lyrics blur", cat: Category::NowPlaying, sub: None },
     SearchEntry { title: "High quality bloom", keywords: "glow bloom lyrics", cat: Category::NowPlaying, sub: None },
     SearchEntry { title: "Data saver", keywords: "bandwidth low", cat: Category::Behavior, sub: None },
-    SearchEntry { title: "Language", keywords: "language korean english 한국어 언어", cat: Category::Behavior, sub: None },
+    SearchEntry { title: "Language", keywords: "language korean english spanish español idioma 한국어 언어", cat: Category::Behavior, sub: None },
     SearchEntry { title: "Background restriction", keywords: "background ram memory battery sleep light low power", cat: Category::Behavior, sub: None },
     SearchEntry { title: "Hide explicit songs", keywords: "explicit filter home", cat: Category::Behavior, sub: None },
     #[cfg(target_os = "linux")]
@@ -174,40 +174,9 @@ pub(crate) const EQ_PRESETS: &[EqPreset] = &[
     EqPreset { id: "late", name: "Late Night", gains: [-3.5, 1.0, 2.0, 1.5, -1.0, -3.0] },
 ];
 
-// the audio lab's space presets: reverb, room size, 8d depth and turns per second
-#[derive(Clone, Copy)]
-pub(crate) struct FxPreset {
-    pub id: &'static str,
-    pub name: &'static str,
-    pub fx: FxSettings,
-}
-
-const fn fx(reverb: f32, room: f32, spin: f32, spin_hz: f32) -> FxSettings {
-    FxSettings { reverb, room, spin, spin_hz }
-}
-
-pub(crate) const FX_PRESETS: &[FxPreset] = &[
-    FxPreset { id: "off", name: "Off", fx: fx(0.0, 0.5, 0.0, 0.12) },
-    FxPreset { id: "room", name: "Room", fx: fx(0.25, 0.35, 0.0, 0.12) },
-    FxPreset { id: "hall", name: "Concert hall", fx: fx(0.45, 0.85, 0.0, 0.12) },
-    FxPreset { id: "8d", name: "8D", fx: fx(0.15, 0.6, 0.85, 0.12) },
-    FxPreset { id: "8dhall", name: "8D hall", fx: fx(0.4, 0.85, 0.9, 0.1) },
-];
-
-const FX_KEYS: [&str; 4] = ["reverb", "room", "spin", "speed"];
-
-pub(crate) fn build_fx_settings(settings: &AppSettings) -> FxSettings {
-    let off = FX_PRESETS[0].fx;
-    let get = |key: &str, default: f32| pref_f32(settings, &["audioLab", "fx", key], default);
-    FxSettings { reverb: get("reverb", off.reverb), room: get("room", off.room), spin: get("spin", off.spin), spin_hz: get("speed", off.spin_hz) }
-}
-
-pub(crate) fn set_fx(settings: &mut AppSettings, fx: FxSettings, preset_id: &str) {
-    let values = [fx.reverb, fx.room, fx.spin, fx.spin_hz];
-    for (key, value) in FX_KEYS.iter().zip(values) {
-        set_pref(settings, &["audioLab", "fx", key], json!((value * 1000.0).round() / 1000.0));
-    }
-    set_pref(settings, &["audioLab", "fx", "presetId"], json!(preset_id));
+/// The audio lab as saved; anything missing or unreadable starts off.
+pub(crate) fn build_lab(settings: &AppSettings) -> Lab {
+    dig(&settings.prefs, &["audioLab", "lab"]).and_then(|v| serde_json::from_value(v.clone()).ok()).unwrap_or_default()
 }
 
 pub(crate) fn pref_bool(settings: &AppSettings, path: &[&str], default: bool) -> bool {
@@ -336,7 +305,7 @@ pub(crate) fn hangul_readings(s: &AppSettings) -> bool {
     pref_bool(s, &["nowPlaying", "hangulReadings"], crate::i18n::korean())
 }
 
-// "system", "en" or "ko"
+// "system", "en", "ko" or "es"
 pub(crate) fn language(s: &AppSettings) -> &str {
     pref_str(s, &["behavior", "language"], "system")
 }
@@ -495,8 +464,8 @@ pub(crate) fn search_matches(query: &str) -> Vec<&'static SearchEntry> {
     SEARCH_INDEX
         .iter()
         .filter(|e| {
-            let ko = |s: &str| crate::i18n::ko(s).is_some_and(|k| k.contains(&q));
-            e.title.to_lowercase().contains(&q) || e.keywords.to_lowercase().contains(&q) || e.cat.label().to_lowercase().contains(&q) || ko(e.title) || ko(e.cat.label())
+            let translated = |s: &str| crate::i18n::translations(s).any(|t| t.to_lowercase().contains(&q));
+            e.title.to_lowercase().contains(&q) || e.keywords.to_lowercase().contains(&q) || e.cat.label().to_lowercase().contains(&q) || translated(e.title) || translated(e.cat.label())
         })
         .collect()
 }
@@ -516,12 +485,15 @@ mod tests {
     }
 
     #[test]
-    fn fx_presets_save_and_read_back() {
+    fn the_audio_lab_saves_and_reads_back() {
         let mut s = AppSettings::default();
-        assert_eq!(build_fx_settings(&s), FX_PRESETS[0].fx);
-        set_fx(&mut s, FX_PRESETS[4].fx, FX_PRESETS[4].id);
-        assert_eq!(build_fx_settings(&s), FX_PRESETS[4].fx);
-        assert_eq!(pref_str(&s, &["audioLab", "fx", "presetId"], ""), "8dhall");
+        assert_eq!(build_lab(&s), Lab::default());
+        let mut lab = Lab::default();
+        lab.room.enabled = true;
+        lab.room.objects[0].x = -0.5;
+        lab.reverb.mix = 0.25;
+        set_pref(&mut s, &["audioLab", "lab"], json!(lab));
+        assert_eq!(build_lab(&s), lab);
     }
 
     #[test]

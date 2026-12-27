@@ -120,7 +120,7 @@ fn wash(shell: &mut Shell, ui: &mut Ui, scene: &mut Scene, w: f32, h: f32, time:
     let url = shell.current.as_ref().map(|song| song.thumbnail.clone()).unwrap_or_default();
     let anim = animations_enabled(&shell.settings);
     player::wash(shell, ui, scene, w, h, time, &url, anim);
-    scene.fill(full, 0.0, Color::BLACK.with_alpha(WARP_SHADE + 0.08));
+    scene.fill(full, 0.0, Color::BLACK.with_alpha(WARP_SHADE));
     let foot = Rect::new(0.0, h * 0.45, w, h * 0.55);
     scene.fill(foot, 0.0, Fill::Linear { from: (0.0, foot.y), to: (0.0, h), start: Color::TRANSPARENT, end: Color::BLACK.with_alpha(0.5) });
 }

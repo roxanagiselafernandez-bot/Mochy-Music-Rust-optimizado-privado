@@ -111,6 +111,8 @@ const SWIPE_PAUSE: f32 = 0.25;
 const AXIS_SLOP: f32 = 4.0;
 
 pub struct Ui {
+    // animations are switched off in settings, so every value lands at once
+    pub still: bool,
     pub input: Input,
     pub icons: Icons,
     hits: Vec<Hit>,
@@ -154,7 +156,7 @@ impl Default for Ui {
 
 impl Ui {
     pub fn new() -> Self {
-        Self {
+        Self { still: false,
             input: Input::default(),
             icons: Icons::new(),
             hits: Vec::new(),
@@ -564,6 +566,7 @@ impl Ui {
     }
 
     pub fn anim(&mut self, id: Id, target: f32, duration: f32, curve: Curve) -> f32 {
+        let duration = if self.still { 0.0 } else { duration };
         let (value, moving) = self.anims.get(id, target, duration, curve, self.time);
         self.moving |= moving;
         value

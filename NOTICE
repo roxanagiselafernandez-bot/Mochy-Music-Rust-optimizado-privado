@@ -1,0 +1,16 @@
+Mochy Music Desktop, fork en Rust
+=================================
+
+Obra derivada de Mochy Desktop (https://github.com/ryukeicii/Mochy-Desktop),
+commit 8a91d90, distribuida bajo GPL-3.0. Este fork conserva la misma licencia;
+el texto completo está en LICENSE.
+
+El diseño, el protocolo Mochy Link y los motores de audio del AudioLab vienen de
+Mochy Music para Android (https://github.com/realidkroo/mochy-music), GPL-3.0.
+
+El código de terceros incluido en native/cpp/third_party, con sus licencias, está
+detallado en native/cpp/third_party/NOTICE.md. Los demás proyectos que hacen
+posible la app están en la lista de créditos del README.
+
+Aviso: cliente no oficial, sin relación con YouTube, Google ni Spotify. No aloja
+ni distribuye música, no elude DRM y usa una API no documentada de YouTube Music.

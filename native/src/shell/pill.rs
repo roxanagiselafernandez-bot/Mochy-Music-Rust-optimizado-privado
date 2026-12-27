@@ -1,16 +1,17 @@
-// the docked matte bottom player bar, split into track info + like, centered transport + seekbar, and pane/volume utilities
+// the floating glass player bar, split into track info + like, centered transport + seekbar, and pane/volume utilities
 
-use super::settings_prefs::animations_enabled;
+use super::settings_prefs::{animations_enabled, blur_enabled};
 use super::{cover_fade, volume, Metrics, PaneTab, Shell};
 use crate::gfx::{Color, Rect, Scene, TextSystem};
 use crate::theme::{
-    font, ACCENT, ACCENT_INK, BORDER_SUBTLE, PANEL, PANEL_RADIUS, PILL_ACTIVE, SURFACE, SURFACE_HOVER, TEXT, TEXT_SECONDARY, TEXT_TERTIARY,
+    font, ACCENT, ACCENT_INK, BAR_RADIUS, BORDER_GLASS, BORDER_SUBTLE, GLASS_BLUR, GLASS_SATURATION, PANEL, PILL_ACTIVE, SURFACE, SURFACE_HOVER, TEXT, TEXT_SECONDARY, TEXT_TERTIARY,
 };
 use crate::transport::{play_glyph, skip_glyph};
-use crate::ui::{col, div, icon, id, row, text_raw, El, Id, Ui};
+use crate::ui::{col, div, icon, id, row, text_raw, Curve, El, Id, Ui};
 use crate::widgets::{bounce, hover};
 
 pub(super) fn draw(shell: &mut Shell, ui: &mut Ui, scene: &mut Scene, text_system: &mut TextSystem, rect: Rect, m: &Metrics) {
+    let compact = m.compact || rect.w < 700.0;
     let song = shell.current.clone();
     let has_song = song.is_some();
     let liked = shell.current_liked();
@@ -85,7 +86,7 @@ pub(super) fn draw(shell: &mut Shell, ui: &mut Ui, scene: &mut Scene, text_syste
     let left = row()
         .grow(3.0)
         .w(0.0)
-        .min_w(if m.compact { 150.0 } else { 200.0 })
+        .min_w(if compact { 190.0 } else { 200.0 })
         .gap(12.0)
         .align_center()
         .child(chip)
@@ -97,8 +98,8 @@ pub(super) fn draw(shell: &mut Shell, ui: &mut Ui, scene: &mut Scene, text_syste
     let play_press = bounce(ui, play_id, 1.0, 0.92);
     let play_btn = row()
         .id(play_id)
-        .size(34.0, 34.0)
-        .radius(17.0)
+        .size(38.0, 38.0)
+        .radius(19.0)
         .center()
         .no_shrink()
         .bg(ACCENT.with_alpha(0.92 + 0.08 * play_lit))
@@ -144,7 +145,7 @@ pub(super) fn draw(shell: &mut Shell, ui: &mut Ui, scene: &mut Scene, text_syste
     let center = col()
         .grow(4.0)
         .w(0.0)
-        .min_w(if m.compact { 190.0 } else { 240.0 })
+        .min_w(if compact { 150.0 } else { 240.0 })
         .gap(2.0)
         .align_center()
         .justify_center()
@@ -170,29 +171,45 @@ pub(super) fn draw(shell: &mut Shell, ui: &mut Ui, scene: &mut Scene, text_syste
     let right = row()
         .grow(3.0)
         .w(0.0)
-        .min_w(if m.compact { 104.0 } else { 180.0 })
+        .min_w(if compact { 104.0 } else { 180.0 })
         .gap(4.0)
         .align_center()
         .justify_end()
         .child(mode_button(ui, id("pill-lyrics"), "lyrics", 30.0, false, pane_on(PaneTab::Lyrics)))
         .child(mode_button(ui, id("pill-queue"), "queue", 30.0, false, pane_on(PaneTab::Queue)))
-        .child_if(!m.compact, || volume::mini(shell, ui))
+        .child_if(!compact, || volume::mini(shell, ui))
         .child(expand_btn);
 
-    let bar = row()
+    // the bar takes a hint of the cover's colour and drifts to the next one
+    let secs = if anim { 0.9 } else { 0.0 };
+    let tint = song.as_ref().and_then(|s| shell.images.theme(&s.thumbnail)).unwrap_or(PANEL);
+    let glow = ui.anim(id("pill-glow"), if has_song { 0.38 } else { 0.0 }, secs, Curve::Ease);
+    let hue = Color::rgba(
+        ui.anim(id("pill-hue-r"), tint.r, secs, Curve::Ease),
+        ui.anim(id("pill-hue-g"), tint.g, secs, Curve::Ease),
+        ui.anim(id("pill-hue-b"), tint.b, secs, Curve::Ease),
+        1.0,
+    );
+    let glass_on = blur_enabled(&shell.settings);
+    let base = PANEL.lerp(hue, glow).with_alpha(if glass_on { 0.68 } else { 1.0 });
+
+    let mut bar = row()
         .id(id("pill-body"))
         .w_full()
         .h_full()
         .px(14.0)
         .gap(12.0)
         .align_center()
-        .radius(PANEL_RADIUS)
-        .bg(PANEL)
-        .stroke(1.0, BORDER_SUBTLE)
-        .clip()
+        .radius(BAR_RADIUS)
+        .bg(base)
+        .stroke(1.0, BORDER_GLASS)
+        .shadow(10.0, 34.0, Color::BLACK.with_alpha(0.6))
         .child(left)
         .child(center)
         .child(right);
+    if glass_on {
+        bar = bar.glass(GLASS_BLUR, GLASS_SATURATION);
+    }
     ui.render(scene, text_system, bar, rect);
 }
 

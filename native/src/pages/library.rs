@@ -183,7 +183,7 @@ impl LibraryPage {
         let header_row = col()
             .w_full()
             .gap(4.0)
-            .child(text("Library", bold(26.0, TEXT)))
+            .child(text("Library", bold(34.0, TEXT)))
             .child(text(subtitle, font(13.0, TEXT_SECONDARY).lines(1)));
         let new_btn = row()
             .id(new_h_id)
@@ -231,7 +231,7 @@ impl LibraryPage {
         match this.filter {
             0 => {
                 page = page.child(stats_card(covers, snap, width).margin(18.0, 0.0, 0.0, 0.0));
-                page = page.child(category_cards(ui, snap, &mut action).margin(12.0, 0.0, 0.0, 0.0));
+                page = page.child(category_cards(ui, covers, snap, &mut action).margin(12.0, 0.0, 0.0, 0.0));
                 let pinned: Vec<(usize, &PlaylistSummary)> = snap.playlists.iter().enumerate().filter(|(_, p)| p.is_pinned).collect();
                 if !pinned.is_empty() {
                     let mut tiles = row().wrap().align_start().gap(TILE_GAP);
@@ -349,48 +349,52 @@ fn stats_card<'a>(covers: &mut Covers<'_>, snap: &'a LibrarySnapshot, width: f32
         .child(numbers)
         .child_if(!artists.is_empty(), || text(crate::i18n::tr(format!("Most played: {artists}").into()), font(12.5, TEXT_SECONDARY).lines(1)));
     let body = if wide { row().w_full().gap(20.0).align_center().child(words).child(stack) } else { row().w_full().child(words) };
-    col().w_full().p(16.0).radius(14.0).bg(SURFACE).stroke(1.0, BORDER_SUBTLE).child(body)
+    col().w_full().p(20.0).radius(22.0).bg(SURFACE).child(body)
 }
 
-// 4 compact bento shortcut cards
-fn category_cards<'a>(ui: &mut Ui, snap: &'a LibrarySnapshot, action: &mut LibraryAction) -> El<'a> {
-    let cards: [(&'static str, &'static str, String, usize); 4] = [
-        ("heartFilled", "Liked songs", song_count(snap.liked_songs.len()), 2),
-        ("libraryFilled", "Playlists", format!("{} playlists", snap.playlists.len() + snap.device_playlists.iter().filter(|p| p.in_my_playlists).count()), 1),
-        ("clock", "Played lately", song_count(snap.recent_songs.len()), 3),
-        ("phone", "From devices", format!("{} playlists", snap.device_playlists.len()), 4),
+// 4 big shortcut cards, a count and a few covers stepping up out of the corner
+fn category_cards<'a>(ui: &mut Ui, covers: &mut Covers<'_>, snap: &'a LibrarySnapshot, action: &mut LibraryAction) -> El<'a> {
+    let songs = |list: &'a [SongItem]| list.iter().map(|s| s.thumbnail.as_str()).filter(|u| !u.is_empty()).take(3).collect::<Vec<_>>();
+    let lists = |list: &'a [PlaylistSummary]| list.iter().filter_map(|p| p.covers.first().map(String::as_str)).take(3).collect::<Vec<_>>();
+    let own = snap.playlists.len() + snap.device_playlists.iter().filter(|p| p.in_my_playlists).count();
+    let cards = [
+        ("heartFilled", "Liked songs", snap.liked_songs.len(), songs(&snap.liked_songs), 2),
+        ("libraryFilled", "Playlists", own, lists(&snap.playlists), 1),
+        ("clock", "Played lately", snap.recent_songs.len(), songs(&snap.recent_songs), 3),
+        ("phone", "From devices", snap.device_playlists.len(), lists(&snap.device_playlists), 4),
     ];
     let mut grid = row().w_full().gap(10.0).wrap();
-    for (k, (glyph, title, count, filter)) in cards.into_iter().enumerate() {
+    for (k, (glyph, title, count, art, filter)) in cards.into_iter().enumerate() {
         let me = id_at("lib-cat", k);
         if ui.clicked(me) {
             *action = LibraryAction::Filter(filter);
         }
         let lit = hover(ui, me);
-        let press = bounce(ui, me, 1.0, 0.97);
+        let press = bounce(ui, me, 1.015, 0.97);
+        // the covers stand like steps and climb a little under the pointer
+        let mut steps = row().absolute(None, Some(14.0), Some(-14.0), None).gap(-14.0).align_end();
+        for (n, url) in art.iter().enumerate() {
+            let rise = n as f32 * 12.0 + lit * (6.0 + n as f32 * 3.0);
+            if let Some(img) = covers.get(url, 58.0, 58.0) {
+                steps = steps.child(crate::ui::image(img).size(58.0, 58.0).radius(12.0).no_shrink().offset(0.0, -rise).shadow(4.0, 14.0, Color::BLACK.with_alpha(0.5)));
+            }
+        }
         grid = grid.child(
-            row()
+            col()
                 .id(me)
                 .w(0.0)
                 .grow(1.0)
-                .min_w(160.0)
-                .h(76.0)
-                .px(14.0)
-                .gap(12.0)
-                .align_center()
-                .radius(14.0)
+                .min_w(200.0)
+                .h(132.0)
+                .p(18.0)
+                .justify_between()
+                .radius(22.0)
                 .bg(SURFACE.lerp(SURFACE_HOVER, lit))
-                .stroke(1.0, BORDER_SUBTLE)
                 .scale(press)
-                .child(row().size(36.0, 36.0).radius(10.0).center().no_shrink().bg(SURFACE_HOVER).child(icon(glyph, 16.0, TEXT)))
-                .child(
-                    col()
-                        .grow(1.0)
-                        .min_w(0.0)
-                        .gap(2.0)
-                        .child(text(title, bold(14.5, TEXT).lines(1)))
-                        .child(text(count, font(12.0, TEXT_SECONDARY).lines(1))),
-                ),
+                .clip()
+                .child(steps)
+                .child(row().gap(8.0).align_center().child(icon(glyph, 14.0, TEXT_SECONDARY)).child(text(title, bold(15.0, TEXT).lines(1))))
+                .child(text_raw(count.to_string(), bold(38.0, TEXT_SECONDARY))),
         );
     }
     grid
@@ -844,7 +848,7 @@ fn library_summary(snap: &LibrarySnapshot) -> String {
         (Some(p), Some(l)) => format!("{p} · {l}"),
         (Some(p), None) => p,
         (None, Some(l)) => l,
-        (None, None) => "Your playlists and liked songs".into(),
+        (None, None) => crate::i18n::tr_str("Your playlists and liked songs").into(),
     }
 }
 

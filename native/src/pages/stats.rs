@@ -54,7 +54,7 @@ pub fn view<'a>(ui: &mut Ui, stats: Option<&'a ListeningStats>, frame: &Frame) -
     let number = |value: String, label: &'static str| {
         card().grow(1.0).min_w(140.0).gap(2.0).child(text_raw(value, bold(26.0, TEXT))).child(text(label, font(12.0, TEXT_SECONDARY)))
     };
-    let days = |n: usize| if n == 1 { "1 day".to_string() } else { format!("{n} days") };
+    let days = |n: usize| if n == 1 { crate::i18n::tr_str("1 day").to_string() } else { crate::i18n::tr(format!("{n} days").into()).into_owned() };
     let numbers = row()
         .w_full()
         .wrap()
@@ -78,7 +78,7 @@ pub fn view<'a>(ui: &mut Ui, stats: Option<&'a ListeningStats>, frame: &Frame) -
                 .gap(4.0)
                 .child(text_raw(value, one_line(10.5, TEXT_TERTIARY, false)))
                 .child(div().w_full().h(tall).radius(6.0).bg(if month.minutes == 0 { SURFACE_HOVER } else { TEXT.with_alpha(0.82) }))
-                .child(text_raw(month.label.clone(), one_line(11.0, TEXT_SECONDARY, false))),
+                .child(text_raw(crate::i18n::tr(month.label.as_str().into()).into_owned(), one_line(11.0, TEXT_SECONDARY, false))),
         );
     }
 
@@ -116,6 +116,6 @@ pub fn view<'a>(ui: &mut Ui, stats: Option<&'a ListeningStats>, frame: &Frame) -
         .child(card().w_full().child(bars))
         .child(heading("Most played"))
         .child(row().w_full().wrap().align_start().gap(GAP).child(songs).child(artists).child(albums))
-        .child(text_raw(format!("{} days with music so far.", stats.days_listened), font(12.0, TEXT_TERTIARY)).margin(16.0, 0.0, 0.0, 0.0));
+        .child(text_raw(crate::i18n::tr(format!("{} days with music so far.", stats.days_listened).into()).into_owned(), font(12.0, TEXT_TERTIARY)).margin(16.0, 0.0, 0.0, 0.0));
     (page, picked)
 }

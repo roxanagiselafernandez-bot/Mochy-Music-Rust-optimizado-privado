@@ -210,21 +210,38 @@ pub fn text_field<'a>(ui: &mut Ui, me: Id, value: &mut String, opts: TextFieldOp
 
 // grouped single-row capsule filter bar shared across search, library and local pages
 pub fn filter_capsule<'a>(ui: &mut Ui, prefix: &'static str, labels: &[&'static str], active: usize) -> El<'a> {
+    // the lit pill glides between chips, following where they were laid out last frame
+    let strip_id = sub(id_at(prefix, 0), 900);
+    let place = match (ui.rect(strip_id), ui.rect(id_at(prefix, active))) {
+        (Some(s), Some(c)) => Some((c.x - s.x, c.y - s.y, c.w)),
+        _ => None,
+    };
+    let glide = place.map(|(x, y, w)| {
+        (
+            ui.anim(sub(strip_id, 1), x, 0.36, Curve::Ios),
+            ui.anim(sub(strip_id, 2), y, 0.36, Curve::Ios),
+            ui.anim(sub(strip_id, 3), w, 0.36, Curve::Ios),
+        )
+    });
     let mut strip = row()
+        .id(strip_id)
         .self_start()
         .wrap()
         .p(4.0)
         .gap(4.0)
         .radius(999.0)
-        .bg(Color::hex(0x151518))
-        .stroke(1.0, BORDER_SUBTLE);
+        .bg(Color::hex(0x0e0e10))
+        .stroke(1.0, BORDER_SUBTLE)
+        .child_opt(glide.map(|(x, y, w)| div().absolute(Some(0.0), None, None, Some(0.0)).size(w, 30.0).offset(x, y).radius(15.0).bg(PILL_ACTIVE)));
     for (i, label) in labels.iter().enumerate() {
         let me = id_at(prefix, i);
         let on = i == active;
         let lit = hover(ui, me);
         let press = bounce(ui, me, 1.0, 0.97);
-        let bg = if on {
+        let bg = if on && glide.is_none() {
             PILL_ACTIVE
+        } else if on {
+            Color::TRANSPARENT
         } else {
             SURFACE_HOVER.with_alpha(lit)
         };

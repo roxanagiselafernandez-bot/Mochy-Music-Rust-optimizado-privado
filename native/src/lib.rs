@@ -772,7 +772,8 @@ impl Running {
 
         let text = gfx::TextSystem::new_fast(wake.clone());
         let mut renderer = gfx::Renderer::new(&gpu, &text);
-        let shell = shell::Shell::new(&gpu, &mut renderer, wake)?;
+        let mut shell = shell::Shell::new(&gpu, &mut renderer, wake)?;
+        shell.guide.auto = true;
         #[cfg(any(target_os = "linux", target_os = "macos", windows))]
         let shell = {
             let mut shell = shell;
@@ -1833,6 +1834,7 @@ fn headless(args: &[String], gpu_prefs: &gfx::GpuPrefs) -> Result<(), String> {
     if flag("--full") {
         shell.full_open = true;
         shell.queue_open = flag("--queue");
+        shell.lab_open = flag("--lab");
         shell.lyrics_open = flag("--lyrics");
         if flag("--menu") {
             shell.open_menu_for_current();
@@ -1848,6 +1850,9 @@ fn headless(args: &[String], gpu_prefs: &gfx::GpuPrefs) -> Result<(), String> {
     }
     if let Some(query) = value("--palette") {
         shell.snapshot_palette(query, value("--palette-down").and_then(|v| v.parse().ok()).unwrap_or(0));
+    }
+    if let Some(step) = value("--guide").and_then(|v| v.parse().ok()) {
+        shell.guide.start_at(step);
     }
     if flag("--smart-form") {
         shell.snapshot_smart_form();
@@ -1902,8 +1907,38 @@ fn headless(args: &[String], gpu_prefs: &gfx::GpuPrefs) -> Result<(), String> {
     ui.scroll_to(ui::id(page), number("--scroll", 0.0));
     // --scroll-collection moves the song list of an album or playlist page opened with --open-playlist
     ui.scroll_to(ui::id("collection-rows"), number("--scroll-collection", 0.0));
+    ui.scroll_to(ui::id("fp-lab-scroll"), number("--scroll-lab", 0.0));
     draw(&mut ui, &mut shell, time - 1.0);
     draw(&mut ui, &mut shell, time);
+    // --drag x1,y1,x2,y2 holds the pointer from one spot to the other and lets go; the same spot twice is a click
+    if let Some(at) = value("--drag").map(|v| v.split(',').filter_map(|n| n.parse::<f32>().ok()).collect::<Vec<_>>()).filter(|v| v.len() == 4) {
+        ui.input.pointer = Some((at[0], at[1]));
+        draw(&mut ui, &mut shell, time);
+        (ui.input.pressed, ui.input.down) = (true, true);
+        draw(&mut ui, &mut shell, time);
+        ui.input.pointer = Some((at[2], at[3]));
+        draw(&mut ui, &mut shell, time);
+        (ui.input.released, ui.input.down) = (true, false);
+        draw(&mut ui, &mut shell, time);
+        draw(&mut ui, &mut shell, time + 1.0);
+    }
+    // --clicks x,y;x,y clicks each spot in turn
+    for at in value("--clicks").map(|v| v.split(';').collect::<Vec<_>>()).unwrap_or_default() {
+        let Some((x, y)) = at.split_once(',').and_then(|(x, y)| Some((x.parse().ok()?, y.parse().ok()?))) else { continue };
+        ui.input.pointer = Some((x, y));
+        draw(&mut ui, &mut shell, time);
+        (ui.input.pressed, ui.input.down) = (true, true);
+        draw(&mut ui, &mut shell, time);
+        (ui.input.released, ui.input.down) = (true, false);
+        draw(&mut ui, &mut shell, time);
+        draw(&mut ui, &mut shell, time + 1.0);
+    }
+    // --then-key 3 switches tab like ctrl+3 does, and --then-age stops that many seconds into the move
+    if let Some(key) = value("--then-key") {
+        shell.shortcut(key, true, false);
+        draw(&mut ui, &mut shell, time);
+        draw(&mut ui, &mut shell, time + number("--then-age", 0.1));
+    }
 
     if let Some(n) = value("--bench").and_then(|v| v.parse::<u32>().ok()) {
         let _ = gpu.device.poll(wgpu::PollType::wait_indefinitely());

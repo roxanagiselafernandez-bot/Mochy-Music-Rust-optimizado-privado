@@ -113,7 +113,12 @@ pub(crate) fn run(commands: Receiver<Command>, mut ring: Producer<f32>, shared: 
             let fits = (ring.slots() / d.channels) * d.channels;
             let n = fits.min(d.ready.len());
             if n == 0 {
-                std::thread::sleep(Duration::from_millis(5));
+                // the ring holds half a second: no need to look often, and a command wakes it at once
+                match commands.recv_timeout(Duration::from_millis(20)) {
+                    Ok(command) => d.obey(command),
+                    Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
+                    Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => return,
+                }
                 continue;
             }
             if let Ok(chunk) = ring.write_chunk_uninit(n) {

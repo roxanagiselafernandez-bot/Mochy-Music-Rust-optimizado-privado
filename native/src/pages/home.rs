@@ -7,7 +7,7 @@ use super::shelves::{self, Frame};
 use super::Covers;
 use crate::backend::LOCAL_LIKED_ID;
 use crate::gfx::{Color, Rect, Scene};
-use crate::theme::{bold, font, ACCENT, ACCENT_INK, BG, PANEL, SURFACE, TEXT, TEXT_SECONDARY};
+use crate::theme::{bold, font, ACCENT, ACCENT_INK, BG, SURFACE, TEXT, TEXT_SECONDARY};
 use crate::ui::{col, div, id, row, text, El, Ui};
 use crate::widgets::bounce;
 use mochy_core::library::{LibrarySnapshot, PlaylistSummary};
@@ -144,7 +144,7 @@ impl Home {
         match &self.feed {
             Feed::Loading => {
                 let hero_h = Hero::height(viewport_h);
-                let base_bg = if crate::system::MOBILE { BG } else { PANEL };
+                let base_bg = BG;
                 page.child(div().w_full().h(hero_h).no_shrink().bg_vertical(SURFACE, base_bg))
                     .children((0..3).map(|i| skeleton_shelf(i, frame)))
             }

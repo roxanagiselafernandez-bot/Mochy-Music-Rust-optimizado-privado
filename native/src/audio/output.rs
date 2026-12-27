@@ -17,6 +17,18 @@ pub(crate) struct Output {
     // which device this plays on, so a change of default output can be followed
     pub device: Option<cpal::DeviceId>,
     pub device_name: Option<String>,
+    // a speaker and not headphones, as far as the system says
+    pub speaker: bool,
+}
+
+// sound enhancers pose as speakers whatever is really plugged in behind them
+const VIRTUAL: [&str; 4] = ["fxsound", "voicemod", "virtual", "vb-audio"];
+
+fn looks_like_speaker(device: &cpal::Device) -> bool {
+    device.description().ok().is_some_and(|d| {
+        let name = d.name().to_lowercase();
+        d.device_type() == cpal::DeviceType::Speaker && !VIRTUAL.iter().any(|v| name.contains(v))
+    })
 }
 
 // a speaker someone can pick, its id as text so it keeps in the settings, and its name
@@ -86,7 +98,11 @@ fn open_on(device: &cpal::Device, shared: Arc<Shared>, make_ring: &mut impl FnMu
     let mut level = 0.0f32;
     let mut gain = 1.0f32;
     let mut equalizer = super::eq::Equalizer::new(rate, channels);
-    let mut effects = super::fx::Effects::new(rate, channels);
+    // the phone's lab is made for two ears; other layouts go out as they are
+    let speaker = looks_like_speaker(device);
+    let device_name = device.description().ok().map(|d| d.name().to_string());
+    let mut lab = (channels == 2).then(|| super::lab::Processor::new(rate, device_name.clone().unwrap_or_default(), speaker));
+    let mut stretch = super::speed::Stretch::new(rate, channels);
     // frames taken out of the ring since it was made, played or dropped, matching the decoder's count of frames put in
     let mut consumed: u64 = 0;
 
@@ -101,6 +117,7 @@ fn open_on(device: &cpal::Device, shared: Arc<Shared>, make_ring: &mut impl FnMu
                 chunk.commit_all();
             }
             consumed += (queued / ch) as u64;
+            stretch.clear();
             shared.played.store(0, Ordering::Release);
             shared.flush.store(false, Ordering::Release);
         }
@@ -112,26 +129,49 @@ fn open_on(device: &cpal::Device, shared: Arc<Shared>, make_ring: &mut impl FnMu
             return;
         }
         let target_gain = f32::from_bits(shared.gain.load(Ordering::Acquire));
-        let available = (ring.slots() / ch) * ch;
-        let n = available.min(out.len());
+        let tempo = f32::from_bits(shared.tempo.load(Ordering::Acquire));
+        let ratio = f32::from_bits(shared.ratio.load(Ordering::Acquire));
+        // n samples go to the speaker, `taken` frames of the song left the ring for them
+        let (n, taken) = if tempo == 1.0 && ratio == 1.0 {
+            stretch.clear();
+            let n = ((ring.slots() / ch) * ch).min(out.len());
+            if let Ok(chunk) = ring.read_chunk(n) {
+                let (a, b) = chunk.as_slices();
+                for (to, sample) in out.iter_mut().zip(a.iter().chain(b.iter())) {
+                    *to = *sample;
+                }
+                chunk.commit_all();
+            }
+            (n, (n / ch) as u64)
+        } else {
+            let mut taken = 0u64;
+            let frames = stretch.fill(out, tempo.into(), ratio.into(), |src, want| {
+                let n = (want * ch).min((ring.slots() / ch) * ch);
+                if let Ok(chunk) = ring.read_chunk(n) {
+                    let (a, b) = chunk.as_slices();
+                    src.extend_from_slice(a);
+                    src.extend_from_slice(b);
+                    chunk.commit_all();
+                    taken += (n / ch) as u64;
+                }
+            });
+            (frames * ch, taken)
+        };
         let step_level = if paused { -1.0 / FADE_FRAMES } else { 1.0 / FADE_FRAMES };
         let step_gain = (target_gain - gain) / frames.max(1) as f32;
-        if let Ok(chunk) = ring.read_chunk(n) {
-            let (a, b) = chunk.as_slices();
-            for (i, sample) in a.iter().chain(b.iter()).enumerate() {
-                if i % ch == 0 {
-                    level = (level + step_level).clamp(0.0, 1.0);
-                    gain += step_gain;
-                }
-                out[i] = sample * level * gain;
+        for (i, sample) in out[..n].iter_mut().enumerate() {
+            if i % ch == 0 {
+                level = (level + step_level).clamp(0.0, 1.0);
+                gain += step_gain;
             }
-            chunk.commit_all();
+            *sample *= level * gain;
         }
         equalizer.process(&shared.eq, &mut out[..n]);
-        effects.process(&shared.fx, &mut out[..n]);
+        if let Some(lab) = &mut lab {
+            lab.follow(&shared.lab, &mut out[..n]);
+        }
         out[n..].fill(0.0);
         gain = target_gain;
-        let taken = (n / ch) as u64;
         // the next song starts somewhere in these frames, and from there on the position counts it
         let switch_at = shared.switch_at.load(Ordering::Acquire);
         if switch_at != u64::MAX && consumed + taken >= switch_at {
@@ -157,6 +197,5 @@ fn open_on(device: &cpal::Device, shared: Arc<Shared>, make_ring: &mut impl FnMu
         .build_output_stream::<f32, _, _>(supported.config(), callback, errors, None)
         .map_err(|e| refused(device, "open", e, "Couldn't open the sound output. Check your speakers or headphones."))?;
     stream.play().map_err(|e| refused(device, "start", e, "Couldn't start the sound output. Check your speakers or headphones."))?;
-    let device_name = device.description().ok().map(|d| d.name().to_string());
-    Ok(Output { _stream: stream, rate, channels, device: device.id().ok(), device_name })
+    Ok(Output { _stream: stream, rate, channels, device: device.id().ok(), device_name, speaker })
 }

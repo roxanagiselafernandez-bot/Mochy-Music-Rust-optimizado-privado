@@ -237,7 +237,7 @@ fn local_playlist_art(summary: &PlaylistSummary) -> Art<'_> {
 fn cover_card<'a>(ui: &mut Ui, covers: &mut Covers<'_>, item: &'a YTItem, shelf: usize, index: usize, library: Option<&'a LibrarySnapshot>) -> El<'a> {
     let me = id_pair("cover", shelf, index);
     let h = hover(ui, me);
-    let press = bounce(ui, me, 1.0, 0.97);
+    let press = bounce(ui, me, 1.035, 0.96);
     let round = matches!(item, YTItem::Artist(_));
     let playable = matches!(item, YTItem::Song(_) | YTItem::Album(_));
     if ui.clicked(me) {
@@ -246,7 +246,7 @@ fn cover_card<'a>(ui: &mut Ui, covers: &mut Covers<'_>, item: &'a YTItem, shelf:
     if ui.context_clicked(me) {
         covers.menu = Some(item.clone());
     }
-    let art = artwork::artwork(covers, card_art(item, library), artwork::shape(item, 10.0), COVER_ART, COVER_ART)
+    let art = artwork::artwork(covers, card_art(item, library), artwork::shape(item, 16.0), COVER_ART, COVER_ART)
         .child_if(playable && h > 0.001, || play_button(h));
     let words = if round { col().align_center() } else { col() };
     col()
@@ -254,8 +254,8 @@ fn cover_card<'a>(ui: &mut Ui, covers: &mut Covers<'_>, item: &'a YTItem, shelf:
         .w(COVER_CARD)
         .no_shrink()
         .p(COVER_PAD)
-        .radius(12.0)
-        .bg(SURFACE_HOVER.with_alpha(h))
+        .radius(20.0)
+        .bg(SURFACE_HOVER.with_alpha(h * 0.7))
         .scale(press)
         .child(art)
         .child(

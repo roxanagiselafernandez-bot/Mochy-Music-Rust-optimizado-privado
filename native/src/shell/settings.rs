@@ -5,7 +5,7 @@ use super::settings_integrations::{self, IntegrationsUi};
 use super::settings_prefs::{
     animated_covers_enabled, animations_enabled, autoplay_enabled, background_restriction_enabled, blur_enabled, blur_quality, build_eq_settings,
     canvas_background_enabled, canvas_high_quality, element_blur_enabled, eq_gains, high_bloom_enabled, pref_bool, pref_f32, pref_str,
-    romanize_enabled, search_matches, set_eq_gains, set_fx, set_pref, build_fx_settings, FX_PRESETS, square_player, yt_video_enabled, Category, EQ_FREQS, EQ_LABELS, EQ_PRESETS,
+    romanize_enabled, search_matches, set_eq_gains, set_pref, build_lab, square_player, yt_video_enabled, Category, EQ_FREQS, EQ_LABELS, EQ_PRESETS,
 };
 use super::transition_picture;
 use super::Shell;
@@ -63,7 +63,7 @@ pub(crate) struct SettingsUi {
     pub devices: devices::DevicesUi,
     pub integrations: IntegrationsUi,
     // typing saves a moment after the last key, so each letter isn't a write to disk
-    save_at: Option<f32>,
+    pub(super) save_at: Option<f32>,
     // on a phone the list of categories shows first and a tap opens one, and once settings cover the screen the page under them rests
     pub phone_page: bool,
     pub phone_covers: bool,
@@ -296,7 +296,7 @@ fn build_sidebar<'a>(shell: &mut Shell, ui: &mut Ui, width: f32, pad: (f32, f32,
         },
     );
 
-    let mut list = col().scroll_y(id("sp-list-scroll")).grow(1.0).min_h(0.0).gap(4.0).pad(12.0, 0.0, 22.0, 0.0);
+    let mut list = col().scroll_y(id("sp-list-scroll")).grow(1.0).min_h(0.0).gap(4.0).pad(12.0, 12.0, 22.0, 0.0);
     let query = shell.settings_ui.search.trim();
     if !query.is_empty() {
         let hits = search_matches(query);
@@ -322,7 +322,7 @@ fn build_sidebar<'a>(shell: &mut Shell, ui: &mut Ui, width: f32, pad: (f32, f32,
     } else {
         for (g_idx, (group_label, cats)) in SIDEBAR_GROUPS.iter().enumerate() {
             list = list.child(
-                text_raw(*group_label, bold(10.5, TEXT_TERTIARY).tracking(0.08))
+                text(*group_label, bold(10.5, TEXT_TERTIARY).tracking(0.08))
                     .margin(if g_idx == 0 { 6.0 } else { 14.0 }, 0.0, 4.0, 10.0),
             );
             for &cat in *cats {
@@ -736,9 +736,9 @@ fn render_audio_lab<'a>(shell: &mut Shell, ui: &mut Ui, dirty: &mut bool) -> El<
             let t_secs = pref_f32(&shell.settings, &["playback", "crossfadeSecs"], 6.0).clamp(1.0, 12.0);
             let t_cross = t_mode == "crossfade";
             let t_label = if t_cross {
-                format!("Crossfade · {}s", t_secs.round() as i32)
+                crate::i18n::tr(format!("Crossfade · {}s", t_secs.round() as i32).into()).into_owned()
             } else {
-                "Gapless".to_string()
+                crate::i18n::tr_str("Gapless").to_string()
             };
             let t_overlap = if t_cross { 0.18 + 0.62 * (t_secs - 1.0) / 11.0 } else { 0.04 };
 
@@ -897,14 +897,13 @@ fn render_audio_lab<'a>(shell: &mut Shell, ui: &mut Ui, dirty: &mut bool) -> El<
                 *dirty = true;
             }
 
-            let space = build_fx_settings(&shell.settings);
-            let space_on = space.reverb > 0.001 || space.spin > 0.001;
-            let space_preset = pref_str(&shell.settings, &["audioLab", "fx", "presetId"], "off");
-            let space_label = match FX_PRESETS.iter().find(|p| p.id == space_preset) {
-                Some(p) if space_on => format!("{} · On", p.name),
-                _ if space_on => "Custom · On".to_string(),
-                _ => "Reverb and 8D · Off".to_string(),
-            };
+            let lab = build_lab(&shell.settings);
+            let on: Vec<&str> = [(lab.room.enabled, "3D Stage"), (lab.reverb.enabled, "Reverb"), (lab.eight_d.enabled, "8D")]
+                .into_iter()
+                .filter_map(|(on, name)| on.then_some(crate::i18n::tr_str(name)))
+                .collect();
+            let space_on = !on.is_empty();
+            let space_label = if space_on { on.join(" · ") } else { crate::i18n::tr_str("3D Stage, Reverb and 8D · Off").to_string() };
             let sp_id = id("alab-open-space");
             let sp_h = hover(ui, sp_id);
             let sp_card = bento_card_frame(
@@ -959,53 +958,10 @@ fn render_audio_lab<'a>(shell: &mut Shell, ui: &mut Ui, dirty: &mut bool) -> El<
     }
 }
 
-// reverb and 8d: a preset to start from, then the four sliders behind it
+// the phone's audio lab: the 3d room, reverb and 8d
 fn render_space<'a>(shell: &mut Shell, ui: &mut Ui, dirty: &mut bool) -> El<'a> {
-    let mut fx = build_fx_settings(&shell.settings);
-    let preset_id = pref_str(&shell.settings, &["audioLab", "fx", "presetId"], "off").to_string();
-
-    let mut presets_row = row().w_full().wrap().gap(7.0).margin(4.0, 0.0, 12.0, 0.0);
-    for (idx, preset) in FX_PRESETS.iter().enumerate() {
-        let me = id_at("fx-preset", idx);
-        if ui.clicked(me) {
-            fx = preset.fx;
-            set_fx(&mut shell.settings, fx, preset.id);
-            *dirty = true;
-        }
-        let active = preset_id == preset.id;
-        let h = hover(ui, me);
-        presets_row = presets_row.child(
-            row()
-                .id(me)
-                .px(13.0)
-                .py(7.0)
-                .radius(999.0)
-                .bg(if active { Color::WHITE } else { Color::WHITE.with_alpha(0.09 + 0.07 * h) })
-                .child(text(preset.name, bold(12.5, if active { Color::BLACK } else { TEXT }))),
-        );
-    }
-
-    let percent = |v: f32| format!("{}%", (v * 100.0).round() as i32);
-    let (reverb_row, reverb) = slider_row(ui, id("fx-reverb"), "Reverb", percent(fx.reverb), fx.reverb, 0.0, 1.0, 0.01);
-    let (room_row, room) = slider_row(ui, id("fx-room"), "Room size", percent(fx.room), fx.room, 0.0, 1.0, 0.01);
-    let (spin_row, spin) = slider_row(ui, id("fx-spin"), "8D depth", percent(fx.spin), fx.spin, 0.0, 1.0, 0.01);
-    let (speed_row, speed) = slider_row(ui, id("fx-speed"), "8D speed", format!("{:.0} s a turn", 1.0 / fx.spin_hz.max(0.02)), fx.spin_hz, 0.04, 0.5, 0.01);
-    let moved = [reverb.map(|v| fx.reverb = v), room.map(|v| fx.room = v), spin.map(|v| fx.spin = v), speed.map(|v| fx.spin_hz = v)];
-    if moved.iter().any(Option::is_some) {
-        set_fx(&mut shell.settings, fx, "custom");
-        *dirty = true;
-    }
-
-    col()
-        .w_full()
-        .child(back_button(ui, id("alab-back"), "Audio Lab"))
-        .child(page_title("Space & 8D"))
-        .child(text("Best with headphones. Turning it off goes back to the original sound.", font(13.0, TEXT_SECONDARY)).margin(0.0, 0.0, 10.0, 0.0))
-        .child(presets_row)
-        .child(section_title("Room"))
-        .child(card_group().child(reverb_row).child(row_divider()).child(room_row))
-        .child(section_title("8D"))
-        .child(card_group().child(spin_row).child(row_divider()).child(speed_row))
+    let lab = super::audiolab::render(shell, ui, dirty);
+    col().w_full().child(back_button(ui, id("alab-back"), "Audio Lab")).child(page_title("3D Stage & 8D")).child(lab)
 }
 
 fn render_transition_page<'a>(shell: &mut Shell, ui: &mut Ui, dirty: &mut bool) -> El<'a> {
@@ -1763,9 +1719,9 @@ fn render_appearance<'a>(shell: &mut Shell, ui: &mut Ui, dirty: &mut bool) -> El
         .child(card_group().child(r_rad).child(row_divider()).child(r_bq).child(row_divider()).child(r_eb).child(row_divider()).child(r_hero))
 }
 
-// the app's language: the computer's own, or english or korean whatever the computer uses
+// the app's language: the computer's own, or english, korean or spanish whatever the computer uses
 fn language_row<'a>(shell: &mut Shell, ui: &mut Ui, dirty: &mut bool) -> El<'a> {
-    let opts = [("system", "System"), ("en", "English"), ("ko", "한국어")];
+    let opts = [("system", "System"), ("en", "English"), ("ko", "한국어"), ("es", "Español")];
     let current = super::settings_prefs::language(&shell.settings).to_string();
     let mut pills = row().gap(6.0);
     for (idx, (value, label)) in opts.into_iter().enumerate() {
@@ -1877,7 +1833,7 @@ fn render_storage<'a>(shell: &mut Shell, ui: &mut Ui) -> El<'a> {
                     .align_center()
                     .justify_between()
                     .child(text_raw(
-                        format!("{} saved · {} waiting · {} failed", dl.done, dl.queued, dl.failed),
+                        crate::i18n::tr(format!("{} saved · {} waiting · {} failed", dl.done, dl.queued, dl.failed).into()).into_owned(),
                         font(13.0, TEXT_SECONDARY).lines(1),
                     ))
                     .child_if(dl.failed > 0, || action_pill(ui, id("st-dl-retry"), "Retry failed", false, false)),
@@ -2095,6 +2051,22 @@ fn render_experimental<'a>(shell: &mut Shell, ui: &mut Ui) -> El<'a> {
         shell.launch_onboarding();
     }
 
+    if ui.clicked(id("exp-guide")) {
+        shell.settings_ui.close(&shell.backend);
+        shell.guide.start_at(0);
+    }
+    let guide_row = row()
+        .w_full()
+        .min_h(56.0)
+        .px(14.0)
+        .py(10.0)
+        .gap(13.0)
+        .radius(20.0)
+        .align_center()
+        .child(light_badge("mochy"))
+        .child(text("Quick tour", bold(14.0, TEXT)).grow(1.0).min_w(0.0))
+        .child(action_pill(ui, id("exp-guide"), "Launch", false, true));
+
     let row_el = row()
         .w_full()
         .min_h(56.0)
@@ -2111,5 +2083,5 @@ fn render_experimental<'a>(shell: &mut Shell, ui: &mut Ui) -> El<'a> {
         .w_full()
         .child(page_title("Experimental"))
         .child(section_title("Onboarding"))
-        .child(card_group().child(row_el))
+        .child(card_group().child(guide_row).child(row_el))
 }

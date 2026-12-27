@@ -2092,18 +2092,19 @@ async fn linked_or_local(link: &Arc<LinkHub>, local: &LocalMusic, song: &SongIte
         return Some(Err("Couldn't find this song's file on this computer any more.".into()));
     };
     let file_size = Some(buffer.len());
+    let loudness_db = mochy_core::local::replay_gain(Path::new(&track.path));
     let meta = StreamMeta {
         provider: "Local file".into(),
         codec: if ext.is_empty() { "FILE".into() } else { track.quality() },
         mime: Some(track.mime.clone()),
         sample_rate: track.sample_rate.map(i64::from),
         bitrate: None,
-        loudness_db: None,
+        loudness_db,
         file_size,
         media_id: song.id.clone(),
         device: None,
     };
-    Some(Ok(Playable { buffer, duration, loudness_db: None, meta }))
+    Some(Ok(Playable { buffer, duration, loudness_db, meta }))
 }
 
 // a song saved for offline plays from its file and never asks youtube

@@ -681,14 +681,14 @@ fn build_phone_connect<'a>(shell: &mut Shell, ui: &mut Ui, time: f32, anim: bool
         .as_ref()
         .map(|p| match &p.address {
             Some(ip) => format!("{}  ·  {}:{}", p.name, ip, p.port),
-            None => format!("{}  ·  port {}", p.name, p.port),
+            None => crate::i18n::tr(format!("{}  ·  port {}", p.name, p.port).into()).into_owned(),
         })
         .or_else(|| {
             shell
                 .link_state
                 .as_ref()
                 .and_then(|s| s.address.as_ref().map(|ip| format!("{}  ·  {}:{}", s.name, ip, mochy_core::link::PAIR_PORT)))
-                .or_else(|| mochy_core::link::local_address().map(|ip| format!("This PC  ·  {ip}:{}", mochy_core::link::PAIR_PORT)))
+                .or_else(|| mochy_core::link::local_address().map(|ip| crate::i18n::tr(format!("This PC  ·  {ip}:{}", mochy_core::link::PAIR_PORT).into()).into_owned()))
         });
 
     if let Some(dev) = &existing_dev {
@@ -742,7 +742,7 @@ fn build_phone_connect<'a>(shell: &mut Shell, ui: &mut Ui, time: f32, anim: bool
                     .grow(1.0)
                     .min_w(0.0)
                     .gap(1.0)
-                    .child(text(format!("Found {}", peer.name), bold(13.5, TEXT).lines(1)))
+                    .child(text(crate::i18n::tr(format!("Found {}", peer.name).into()).into_owned(), bold(13.5, TEXT).lines(1)))
                     .child(text(format!("{}:{}", peer.host, peer.port), font(11.0, TEXT_SECONDARY))),
             )
             .child(div().w(104.0).no_shrink().child(code_el))
@@ -758,7 +758,7 @@ fn build_phone_connect<'a>(shell: &mut Shell, ui: &mut Ui, time: f32, anim: bool
             .align_center()
             .bg(PILL_BG)
             .stroke(1.0, Color::WHITE.with_alpha(0.08))
-            .child(text(format!("Already paired: {}", dev.name), bold(13.5, TEXT).lines(1)).grow(1.0).min_w(0.0))
+            .child(text(crate::i18n::tr(format!("Already paired: {}", dev.name).into()).into_owned(), bold(13.5, TEXT).lines(1)).grow(1.0).min_w(0.0))
             .child(modal_action_pill(ui, id("ob-sync-existing"), "Sync now"))
     });
 

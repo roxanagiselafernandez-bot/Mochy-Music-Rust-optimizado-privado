@@ -1,8 +1,11 @@
 // the app's frame, the corner nav, sidebar rail, the page, the floating pill and the right pane, or on an iphone the page under a mini player and tabs
 
 mod alert;
+mod audiolab;
+mod audiolab_mixer;
 mod cover_fade;
 mod devices;
+mod guide;
 mod integrations;
 mod lyrics;
 mod lyrics_anim;
@@ -68,7 +71,7 @@ use crate::pages::artist::{ArtistAction, ArtistView};
 use crate::pages::search::{SearchAction, SearchPage};
 use crate::pages::{Covers, Opened, Picks};
 use crate::theme::{
-    BG, BORDER_SUBTLE, BOTTOM_BAR_H, OUTER_GAP, PAGE_PAD_TOP, PAGE_PAD_X, PANEL, PANEL_RADIUS, RAIL_W_COMPACT, RAIL_W_EXPANDED, RIGHT_PANE_W, SURFACE,
+    BG, BAR_INSET, BOTTOM_BAR_H, OUTER_GAP, PAGE_PAD_TOP, PAGE_PAD_X, RAIL_W_COMPACT, RAIL_W_EXPANDED, RIGHT_PANE_W, SURFACE,
 };
 use crate::ui::{id, id_at, sub, Curve, Id, Ui};
 use mochy_core::library::AppSettings;
@@ -158,6 +161,8 @@ pub struct Shell {
     // the full player and the queue over it, and on a phone the lyrics that take the cover's place
     pub full_open: bool,
     pub queue_open: bool,
+    /// the audio lab in the big player's right column
+    pub lab_open: bool,
     pub lyrics_open: bool,
     // the sheet every menu opens in, what it's about and where it opened from
     pub sheet: sheet::SheetState,
@@ -174,6 +179,7 @@ pub struct Shell {
     pub import_sheet: import_sheet::ImportSheet,
     pub smart_form: smart_form::SmartForm,
     pub palette: palette::Palette,
+    pub guide: guide::Guide,
     pub stats: Option<mochy_core::library::stats::ListeningStats>,
     pub downloads: mochy_core::downloads::Summary,
     // this computer's own queue set aside while the player shows the phone it steers
@@ -359,6 +365,7 @@ impl Shell {
             toast: None,
             full_open: false,
             queue_open: false,
+            lab_open: false,
             lyrics_open: false,
             sheet: sheet::SheetState::default(),
             song_about: song_details::SongAboutCache::default(),
@@ -370,6 +377,7 @@ impl Shell {
             import_sheet: import_sheet::ImportSheet::default(),
             smart_form: smart_form::SmartForm::default(),
             palette: palette::Palette::default(),
+            guide: guide::Guide::default(),
             stats: None,
             downloads: Default::default(),
             steer: None,
@@ -472,7 +480,7 @@ impl Shell {
         crate::i18n::set_choice(settings_prefs::language(&self.settings));
         romanize::HANGUL.store(settings_prefs::hangul_readings(&self.settings), std::sync::atomic::Ordering::Relaxed);
         self.player.set_eq(settings_prefs::build_eq_settings(&self.settings));
-        self.player.set_fx(settings_prefs::build_fx_settings(&self.settings));
+        self.player.set_lab(settings_prefs::build_lab(&self.settings));
         self.player.set_crossfade(settings_prefs::crossfade_secs(&self.settings));
         self.player.set_output(play_on::picked_output(self));
         self.restore_volume();
@@ -769,6 +777,7 @@ impl Shell {
                 self.settings_ui.devices.device_name_synced = false;
                 self.onboarding.sync_profile_from_settings(&s);
                 self.apply_settings();
+                guide::maybe_start(self);
                 self.refresh_greeting();
                 // if a controlling phone toggled video or cover quality remotely, start or refresh the stream right away
                 let now_yt = settings_prefs::yt_video_enabled(&self.settings);
@@ -1085,7 +1094,7 @@ impl Shell {
         }
         let synced_lyrics = matches!(&self.lyrics, LyricsState::Found(f) if f.is_synced);
         // the phone's player only moves its lyrics while they're the view showing
-        let lyrics_shown = !self.queue_open && (!self.phone || self.lyrics_open);
+        let lyrics_shown = !self.queue_open && !self.lab_open && (!self.phone || self.lyrics_open);
         if self.full_open {
             if (self.playing() && lyrics_shown && synced_lyrics) || self.yt_ambient.is_fading(time) {
                 return Some(Duration::ZERO);
@@ -1360,14 +1369,15 @@ impl Shell {
             self.alert_action(action);
         }
         let anim = settings_prefs::animations_enabled(&self.settings);
+        ui.still = !anim;
         let rail_t = ui.flag(id("rail"), self.sidebar_open && m.rail_allowed, if anim { 0.24 } else { 0.0 });
         let rail_w = RAIL_W_COMPACT + (RAIL_W_EXPANDED - RAIL_W_COMPACT) * rail_t;
         let pane = ui.flag(id("pane"), self.pane.is_some(), if !anim { 0.0 } else if self.pane.is_some() { 0.36 } else { 0.28 });
         if let Some(tab) = self.pane {
             self.shown_pane = tab;
         }
-        let body_h = (m.height - BOTTOM_BAR_H - OUTER_GAP * 3.0).max(200.0);
-        let rail_rect = Rect::new(OUTER_GAP, OUTER_GAP, rail_w, body_h);
+        let body_h = (m.height - BOTTOM_BAR_H - BAR_INSET - OUTER_GAP * 2.0).max(200.0);
+        let rail_rect = Rect::new(OUTER_GAP, OUTER_GAP, rail_w, (m.height - OUTER_GAP * 2.0).max(200.0));
         let pane_w_active = if m.pane_beside { m.pane_w * pane } else { 0.0 };
         let pane_gap = if pane_w_active > 0.5 { OUTER_GAP } else { 0.0 };
         let main_x = if m.rail_allowed { rail_rect.right() + OUTER_GAP } else { OUTER_GAP };
@@ -1375,17 +1385,17 @@ impl Shell {
         let main = if m.phone {
             Rect::new(0.0, 0.0, m.width, m.height)
         } else {
-            Rect::new(main_x, OUTER_GAP, main_w, body_h)
+            Rect::new(main_x, 0.0, main_w + OUTER_GAP, m.height)
         };
         let right_pane_rect = if m.pane_beside {
-            Rect::new(main.right() + OUTER_GAP, OUTER_GAP, m.pane_w, body_h)
+            Rect::new(m.width - OUTER_GAP - m.pane_w * pane, OUTER_GAP, m.pane_w, body_h)
         } else {
             Rect::new(m.width - OUTER_GAP - m.pane_w * pane, OUTER_GAP, m.pane_w, body_h)
         };
         let bottom_bar_rect = Rect::new(
-            OUTER_GAP,
-            m.height - BOTTOM_BAR_H - OUTER_GAP,
-            (m.width - OUTER_GAP * 2.0).max(320.0),
+            main_x + BAR_INSET - OUTER_GAP,
+            m.height - BOTTOM_BAR_H - BAR_INSET,
+            (m.width - main_x + OUTER_GAP - BAR_INSET * 2.0).max(320.0),
             BOTTOM_BAR_H,
         );
         let full = ui.flag(id("full-player"), self.full_open, if self.full_open { player::OPEN_SECS } else { player::CLOSE_SECS });
@@ -1399,11 +1409,14 @@ impl Shell {
                     self.phone_page(ui, scene, text, main, &m, time);
                 }
             } else if full < 0.999 {
-                scene.fill(main, PANEL_RADIUS, PANEL);
-                scene.push_clip(main, PANEL_RADIUS);
+                scene.push_clip(main, 0.0);
+                ui.set_floating_foot(Some(bottom_bar_rect.y));
                 self.page(ui, scene, text, main, PAGE_PAD_X, &m, time);
+                ui.set_floating_foot(None);
                 scene.pop_clip();
-                scene.stroke(main, PANEL_RADIUS, 1.0, BORDER_SUBTLE);
+                // the page sinks into black behind the floating bar
+                let foot = Rect::new(main.x, bottom_bar_rect.y - 44.0, main.w, m.height - bottom_bar_rect.y + 44.0);
+                ui.render(scene, text, crate::ui::div().w_full().h_full().bg_vertical(Color::TRANSPARENT, Color::BLACK.with_alpha(0.86)), foot);
                 if m.rail_allowed {
                     rail::sidebar(self, ui, scene, text, rail_rect, rail_t);
                 }
@@ -1432,6 +1445,7 @@ impl Shell {
         onboarding::draw(self, ui, scene, text, m.width, m.height, time);
         import_sheet::draw(self, ui, scene, text, m.width, m.height);
         palette::draw(self, ui, scene, text, m.width, m.height);
+        guide::draw(self, ui, scene, text, m.width, m.height);
         alert::draw(self, ui, scene, text, m.width, m.height);
         // on a phone the toast floats over the mini player, on desktop just above the bottom player bar
         let toast_at = match (m.phone, self.full_open) {
@@ -1536,7 +1550,9 @@ impl Shell {
 
     // escape, the mouse's back button and a two finger swipe right step back one layer at a time through settings, a menu, the remote, the queue, the player, then an open page
     fn step_back(&mut self) -> bool {
-        if self.palette.is_open() {
+        if self.guide.is_open() {
+            guide::finish(self);
+        } else if self.palette.is_open() {
             self.palette.close();
         } else if self.import_sheet.is_open() {
             self.import_sheet.close();
@@ -1565,6 +1581,8 @@ impl Shell {
         } else if self.sheet.step_back() {
         } else if self.lyrics_menu.is_some() {
             self.lyrics_menu = None;
+        } else if self.lab_open {
+            self.lab_open = false;
         } else if self.queue_open {
             self.queue_open = false;
         } else if self.full_open && self.lyrics_open && self.phone {
@@ -1638,6 +1656,7 @@ impl Shell {
         if ui.clicked(id("fp-close")) {
             self.full_open = false;
             self.queue_open = false;
+            self.lab_open = false;
             self.sheet.close();
         }
         if ui.clicked(id("fp-fullscreen")) {
@@ -1667,6 +1686,11 @@ impl Shell {
         }
         if ui.clicked(id("fp-queue")) {
             self.queue_open = !self.queue_open;
+            self.lab_open = false;
+        }
+        if ui.clicked(id("fp-lab")) {
+            self.lab_open = !self.lab_open;
+            self.queue_open = false;
         }
         sheet::clicks(self, ui);
         lyrics_menu::clicks(self, ui);
@@ -1830,7 +1854,16 @@ impl Shell {
             if moving {
                 scene.push_transform(1.0 - 0.024 * open, (main.x + main.w * 0.5, main.y + main.h * 0.5), (0.0, 0.0));
             }
+            let enter = self.tab_enter(ui);
+            if enter < 0.999 {
+                scene.push_opacity(enter);
+                scene.push_transform(1.0, (0.0, 0.0), (0.0, crate::theme::TAB_ENTER_RISE * (1.0 - enter)));
+            }
             self.tab_page(ui, scene, text, main, content_x, m, time);
+            if enter < 0.999 {
+                scene.pop_transform();
+                scene.pop_opacity();
+            }
             if moving {
                 scene.pop_transform();
                 scene.fill(main, 0.0, Color::BLACK.with_alpha(0.55 * open));
@@ -1860,13 +1893,27 @@ impl Shell {
         }
     }
 
+    // 0 to 1 as the picked tab's page arrives; every other tab drops to 0 at once so it can arrive again
+    fn tab_enter(&self, ui: &mut Ui) -> f32 {
+        let secs = if settings_prefs::animations_enabled(&self.settings) { crate::theme::TAB_ENTER_SECS } else { 0.0 };
+        let mut shown = 1.0;
+        for tab in [Tab::Home, Tab::Library, Tab::Local, Tab::Search, Tab::Stats] {
+            let on = tab == self.tab;
+            let t = ui.flag(crate::ui::id_at("tab-enter", tab as usize), on, if on { secs } else { 0.0 });
+            if on {
+                shown = t;
+            }
+        }
+        shown
+    }
+
     fn page_frame(&self, main: Rect, content_x: f32, m: &Metrics) -> Frame {
         let top = if m.phone {
             m.safe_top + 12.0
         } else if self.mac {
             PAGE_PAD_TOP
         } else {
-            (window_controls::BOTTOM - OUTER_GAP + 6.0).max(PAGE_PAD_TOP)
+            (window_controls::BOTTOM + 6.0).max(PAGE_PAD_TOP)
         };
         let bottom = if m.phone { 132.0 } else { 32.0 };
         Frame { content_x, gutter: m.gutter, width: main.w, top, bottom }
@@ -1876,7 +1923,7 @@ impl Shell {
         let scale = scene.scale();
         let closing = self.artist.is_none();
         let Some(view) = (if closing { self.closing_artist.take() } else { self.artist.take() }) else { return };
-        scene.fill(main, 0.0, if m.phone { Color::BLACK } else { PANEL });
+        scene.fill(main, 0.0, if m.phone { Color::BLACK } else { BG });
         let live = self.artist_canvas_image;
         self.artist_banner_visible = ui.scroll_offset(id("artist")) < ArtistView::hero_height(main.h);
         let fade_id = sub(id("artist-canvas-fade"), id(&view.id));

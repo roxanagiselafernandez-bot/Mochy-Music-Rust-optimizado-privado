@@ -3,7 +3,7 @@
 use super::cover_fade;
 use super::player::{seek_line, time_row, transport_row, Stage, LYRICS_FROM};
 use super::Shell;
-use crate::gfx::{Align, Color, Rect, Scene, TextSystem};
+use crate::gfx::{Align, Color, Rect, Scene, TextSystem, Fill};
 use crate::theme::{bold, font, SURFACE, TEXT};
 use crate::ui::{col, id, sub, text, El, Ui};
 use crate::widgets::{bounce, hover};
@@ -19,8 +19,6 @@ const INFO_H: f32 = 104.0;
 const TRANSPORT_H: f32 = 66.0;
 const MARGIN: f32 = 22.0;
 
-// a little shade over the whole wash, since nothing darkens the lyrics side the way the edge to edge look's panel does
-const SHADE: f32 = 0.24;
 
 // where the card sits for a window, worked out once a frame before anything is drawn
 pub(super) struct Card {
@@ -50,7 +48,6 @@ impl Card {
 pub(super) fn draw(shell: &mut Shell, ui: &mut Ui, scene: &mut Scene, text_system: &mut TextSystem, stage: &Stage, card: &Card) {
     let Stage { w, h, url, song, anim, controls_vis, .. } = *stage;
     let (s, side) = (scene.scale(), card.side);
-    scene.fill(Rect::new(0.0, 0.0, w, h), 0.0, Color::BLACK.with_alpha(SHADE));
 
     // the card rises with the transport the same way the edge to edge look's title settles
     let lift = card.lift_room * controls_vis;
@@ -58,7 +55,28 @@ pub(super) fn draw(shell: &mut Shell, ui: &mut Ui, scene: &mut Scene, text_syste
     let still = cover_fade::cover(ui, id("fp-cover"), url, anim, |u| shell.images.get(&shell.backend, u, side, side, s));
     let live = shell.yt_video_image.or(shell.canvas_image);
     let live_fade = ui.flag(sub(id("fp-canvas-fade"), song), live.is_some(), if anim { 0.45 } else { 0.0 });
-    scene.soft(rect.translate(0.0, 18.0), RADIUS, 44.0, Color::BLACK.with_alpha(0.45));
+    // on black, the cover lights the room round it, breathing while the song plays
+    let tint = shell.images.theme(url).unwrap_or(SURFACE);
+    let playing = shell.playing();
+    let awake = ui.flag(id("fp-halo"), playing, if anim { 0.9 } else { 0.0 });
+    let breath = if anim && playing { (ui.time() * 1.2).sin() } else { 0.0 };
+    if playing && anim {
+        ui.keep_moving();
+    }
+    let reach = side * (0.95 + 0.05 * breath);
+    let (cx, cy) = (rect.x + side / 2.0, rect.y + side / 2.0);
+    scene.fill(
+        Rect::new(cx - reach, cy - reach, reach * 2.0, reach * 2.0),
+        0.0,
+        Fill::Radial {
+            center: (cx, cy),
+            radius: (reach, reach),
+            inner: tint.with_alpha(0.62 + 0.25 * awake + 0.08 * breath),
+            outer: tint.with_alpha(0.0),
+            eased: true,
+        },
+    );
+    scene.soft(rect.translate(0.0, 18.0), RADIUS, 44.0, Color::BLACK.with_alpha(0.55));
     if still.gap() > 0.001 && live_fade < 0.999 {
         scene.fill(rect, RADIUS, SURFACE);
     }

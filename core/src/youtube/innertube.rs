@@ -13,6 +13,15 @@ use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use tokio::sync::RwLock;
 
+// how many visitor ids one song may go through before its client is given up on
+const VISITOR_TRIES: u64 = 5;
+
+// youtube doubting the visitor id, which a fresh one usually settles
+fn is_bot_check(reason: &str) -> bool {
+    let lower = reason.to_lowercase();
+    lower.contains("not a bot") || lower.contains("login_required")
+}
+
 pub struct InnerTube {
     pub http: Client,
     pub stream_http: Client,
@@ -1187,40 +1196,51 @@ impl InnerTube {
         let port = self.get_proxy_port().await;
 
         for client in &clients {
-            let response = match self.player_with_retry(client, video_id).await {
-                Ok(r) => r,
-                Err(reason) => {
-                    reasons.push(format!("{}: {}", client.name, reason));
-                    continue;
-                }
-            };
+            for attempt in 0..VISITOR_TRIES {
+                // refusals come in bursts, so each new try waits a little longer than the last
+                tokio::time::sleep(Duration::from_millis(300 * attempt)).await;
+                let response = match self.player_with_retry(client, video_id).await {
+                    Ok(r) => r,
+                    Err(reason) => {
+                        let doubted = is_bot_check(&reason);
+                        reasons.push(format!("{}: {}", client.name, reason));
+                        if doubted {
+                            self.reset_visitor_for(client).await;
+                            continue;
+                        }
+                        break;
+                    }
+                };
 
-            let Some((mut info, size, init_end)) =
-                self.pick_stream(&response, client, prefer_high_quality, quality, video_id, port)
-            else {
-                reasons.push(format!("{}: no playable stream found", client.name));
-                continue;
-            };
-            let (whole, patched_init) = tokio::join!(
-                self.serves_whole_song(&info, size),
-                self.fetch_patched_init(&info, init_end)
-            );
-            if !whole {
-                reasons.push(format!("{}: only serves the start of the song", client.name));
-                continue;
-            }
-            info.patched_init = patched_init;
-            // prune expired links and cap the cache so long sessions never pile up stream entries
-            let mut cache = self.stream_cache.write().await;
-            cache.retain(|_, v| v.expires_at_unix > now_unix);
-            while cache.len() >= 48 {
-                let Some(oldest) = cache.iter().min_by_key(|(_, v)| v.expires_at_unix).map(|(k, _)| k.clone()) else {
+                let Some((mut info, size, init_end)) =
+                    self.pick_stream(&response, client, prefer_high_quality, quality, video_id, port)
+                else {
+                    reasons.push(format!("{}: no playable stream found", client.name));
                     break;
                 };
-                cache.remove(&oldest);
+                let (whole, patched_init) = tokio::join!(
+                    self.serves_whole_song(&info, size),
+                    self.fetch_patched_init(&info, init_end)
+                );
+                if !whole {
+                    reasons.push(format!("{}: only serves the start of the song", client.name));
+                    // some visitor ids are cut short on every song, and keeping one would fail them all until a restart
+                    self.reset_visitor_for(client).await;
+                    continue;
+                }
+                info.patched_init = patched_init;
+                // prune expired links and cap the cache so long sessions never pile up stream entries
+                let mut cache = self.stream_cache.write().await;
+                cache.retain(|_, v| v.expires_at_unix > now_unix);
+                while cache.len() >= 48 {
+                    let Some(oldest) = cache.iter().min_by_key(|(_, v)| v.expires_at_unix).map(|(k, _)| k.clone()) else {
+                        break;
+                    };
+                    cache.remove(&oldest);
+                }
+                cache.insert(video_id.to_string(), info.clone());
+                return Ok(info);
             }
-            cache.insert(video_id.to_string(), info.clone());
-            return Ok(info);
         }
 
         Err(reasons
@@ -1252,8 +1272,7 @@ impl InnerTube {
     async fn player_with_retry(&self, client: &YouTubeClient, video_id: &str) -> Result<Json, String> {
         let answer = self.player(client, video_id).await;
         if let Err(ref reason) = answer {
-            let lower = reason.to_lowercase();
-            if lower.contains("not a bot") || lower.contains("login_required") {
+            if is_bot_check(reason) {
                 self.reset_visitor_for(client).await;
                 return self.player(client, video_id).await;
             }
@@ -2042,5 +2061,18 @@ mod tests {
         }
         let answer = first_bytes.send().await.expect("the song's first bytes");
         assert_eq!(answer.status().as_u16(), 206);
+    }
+
+    // about one visitor id in six only gets the start of every song, so thirty fresh sessions prove a bad one is swapped
+    #[tokio::test]
+    #[ignore]
+    async fn live_every_fresh_session_gets_whole_songs() {
+        for round in 0..30 {
+            let innertube = InnerTube::new();
+            for id in ["e5HWkHhnvug", "T0Ry1m0Blug"] {
+                let answer = innertube.stream(id, true).await;
+                assert!(answer.is_ok(), "session {round}, {id}: {:?}", answer.err());
+            }
+        }
     }
 }

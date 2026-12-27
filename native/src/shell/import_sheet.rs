@@ -141,7 +141,7 @@ pub(super) fn draw(shell: &mut Shell, ui: &mut Ui, scene: &mut Scene, text_syste
             (body, 140.0)
         }
         Stage::Done(report) => {
-            let summary = format!("{} of {} songs are now in \"{}\".", report.matched, report.total, report.playlist_name);
+            let summary = crate::i18n::tr(format!("{} of {} songs are now in \"{}\".", report.matched, report.total, report.playlist_name).into()).into_owned();
             let mut body = col().child(text_raw(summary, font(13.5, TEXT)).margin(10.0, 0.0, 12.0, 0.0));
             let list_h = (report.unmatched.len() as f32 * ROW_H).min(LIST_MAX);
             if !report.unmatched.is_empty() {

@@ -1,5 +1,41 @@
 // gives the windows program its icon and name, the mac takes them from the app bundle and linux from the .desktop file
+// every .c file under a folder
+fn c_files(dir: &std::path::Path, found: &mut Vec<std::path::PathBuf>) {
+    for entry in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+        let path = entry.path();
+        if path.is_dir() {
+            c_files(&path, found);
+        } else if path.extension().is_some_and(|e| e == "c") {
+            found.push(path);
+        }
+    }
+}
+
 fn main() {
+    // the language mixer scripts are written in, without its file, thread and sleep builtins
+    let mut eel = Vec::new();
+    c_files("cpp/third_party/jamesdsp_eel2".as_ref(), &mut eel);
+    let mut c = cc::Build::new();
+    c.files(eel).include("cpp/third_party/jamesdsp_eel2").opt_level(2).warnings(false)
+        .define("CUSTOM_CMD", None).define("MOCHY_EEL_SANDBOX", None).define("_CRT_SECURE_NO_WARNINGS", None);
+    if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows") {
+        c.include("cpp/win");
+    }
+
+    // the phone's own audio engines (cpp/, from mochy-music, GPL-3.0)
+    let mut cpp = cc::Build::new();
+    cpp.cpp(true).std("c++17").include("cpp/fx").include("cpp/third_party/jamesdsp_eel2").opt_level(3)
+        .define("_USE_MATH_DEFINES", None).define("NOMINMAX", None).warnings(false);
+    for file in ["stage/splitter.cpp", "stage/hrtf.cpp", "stage/tail.cpp", "stage/engine.cpp",
+                 "fx/engine.cpp", "fx/engine_build.cpp", "fx/model.cpp", "fx/tail.cpp", "fx/liveprog.cpp",
+                 "fx/plugins/builtin.cpp", "fx/reverb/progenitor.cpp", "pc_stubs.cpp", "shim.cpp"] {
+        cpp.file(format!("cpp/{file}"));
+    }
+    cpp.define("CUSTOM_CMD", None).define("MOCHY_EEL_SANDBOX", None).compile("mochyaudio");
+    // after the code that calls it, so the linker finds it
+    c.compile("mochyeel");
+    println!("cargo:rerun-if-changed=cpp");
+
     println!("cargo:rerun-if-changed=build.rs");
     println!("cargo:rerun-if-changed=assets/app-icons/icon.ico");
     #[cfg(windows)]

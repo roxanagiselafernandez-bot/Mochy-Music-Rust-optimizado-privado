@@ -1,3 +1,12 @@
+> [!NOTE]
+> **Este es un fork personal de [Mochy Desktop](https://github.com/ryukeicii/Mochy-Desktop)**, en español rioplatense. No es la versión oficial.
+>
+> Qué cambia: rediseño más oscuro, traducción completa, importación desde el celular y desde Spotify, AudioLab con los motores de la app Android (8D, reverberación, velocidad), guía de inicio y actualizador apagado por defecto.
+>
+> Todo el crédito de la app original es de Mochy y de los proyectos listados al final. Licencia GPL-3.0, igual que el original. Es un cliente no oficial: no aloja música, no rompe DRM y usa una API de YouTube Music que no está documentada. Ver [NOTICE](NOTICE).
+>
+> Para instalar: bajá el `.zip` de la última *release*, descomprimilo y abrí `Mochy.exe`.
+
 <div align="center">
 
   <img src="native/assets/app-icons/icon.png" width="128" height="128" alt="Mochy icon"/>

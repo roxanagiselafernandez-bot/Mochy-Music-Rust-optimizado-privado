@@ -98,7 +98,7 @@ fn hub<'a>(shell: &mut Shell, ui: &mut Ui, dirty: &mut bool) -> El<'a> {
     } else if shell.mcp_status.listening {
         let n = shell.mcp_status.clients;
         let noun = if n == 1 { "client" } else { "clients" };
-        (format!("Listening \u{b7} {n} connected {noun}"), true)
+        (crate::i18n::tr(format!("Listening \u{b7} {n} connected {noun}").into()).into_owned(), true)
     } else {
         ("Starting...".to_string(), false)
     };
@@ -459,10 +459,10 @@ fn mcp_page<'a>(shell: &mut Shell, ui: &mut Ui, dirty: &mut bool) -> El<'a> {
     if on {
         let st = &shell.mcp_status;
         let status_line = if !st.failure.is_empty() {
-            format!("Could not listen for MCP clients: {}", st.failure)
+            crate::i18n::tr(format!("Could not listen for MCP clients: {}", st.failure).into()).into_owned()
         } else if st.listening {
             let noun = if st.clients == 1 { "client" } else { "clients" };
-            format!("Listening \u{b7} {} connected {}", st.clients, noun)
+            crate::i18n::tr(format!("Listening \u{b7} {} connected {}", st.clients, noun).into()).into_owned()
         } else {
             "Starting local MCP listener...".to_string()
         };
@@ -477,7 +477,7 @@ fn mcp_page<'a>(shell: &mut Shell, ui: &mut Ui, dirty: &mut bool) -> El<'a> {
         if !st.last_tool.is_empty() {
             let suffix = if st.last_failed { " (failed)" } else { "" };
             status_card = status_card.child(text(
-                format!("Last agent action \u{b7} {}{} \u{b7} {}", st.last_tool, suffix, st.last_at_hms),
+                crate::i18n::tr(format!("Last agent action \u{b7} {}{} \u{b7} {}", st.last_tool, suffix, st.last_at_hms).into()).into_owned(),
                 font(12.5, TEXT_SECONDARY),
             ));
         }

@@ -1,14 +1,17 @@
-// the docked matte left rail, compact 60px by default and expandable to 216px with labels and pinned playlists
+// the frameless left rail, compact 60px by default and expandable to 216px with labels and pinned playlists
 
 use super::{Shell, Tab};
 use crate::backend::CollectionId;
 use crate::gfx::{Color, Rect, Scene, TextSystem};
 use crate::pages::Opened;
 use crate::theme::{
-    bold, font, BORDER_SUBTLE, PANEL, PANEL_RADIUS, PILL_ACTIVE, SURFACE, SURFACE_HOVER, TEXT, TEXT_SECONDARY, TEXT_TERTIARY,
+    bold, font, BORDER_SUBTLE, PILL_ACTIVE, SURFACE, SURFACE_HOVER, TEXT, TEXT_SECONDARY, TEXT_TERTIARY,
 };
-use crate::ui::{col, div, icon, id, id_at, image, row, text, text_raw, El, Id, Ui};
+use crate::ui::{col, div, icon, id, id_at, image, row, text, text_raw, Curve, El, Id, Ui};
 use crate::widgets::{bounce, hover};
+
+const NAV_H: f32 = 42.0;
+const NAV_GAP: f32 = 4.0;
 
 pub(super) fn sidebar(shell: &mut Shell, ui: &mut Ui, scene: &mut Scene, text_system: &mut TextSystem, rect: Rect, expand_t: f32) {
     let expanded = expand_t >= 0.35;
@@ -47,9 +50,20 @@ pub(super) fn sidebar(shell: &mut Shell, ui: &mut Ui, scene: &mut Scene, text_sy
         col().w_full().align_center().gap(6.0).child(logo_el).child(toggle_el)
     };
 
+    // one pill that glides to the picked tab
+    let picked = match shell.tab {
+        Tab::Home => 0.0,
+        Tab::Search => 1.0,
+        Tab::Library => 2.0,
+        Tab::Local => 3.0,
+        Tab::Stats => 4.0,
+    };
+    let secs = if super::settings_prefs::animations_enabled(&shell.settings) { 0.42 } else { 0.0 };
+    let pill_y = ui.anim(id("nav-pill"), picked * (NAV_H + NAV_GAP), secs, Curve::Ios);
     let nav = col()
         .w_full()
-        .gap(4.0)
+        .gap(NAV_GAP)
+        .child(div().absolute(Some(0.0), Some(0.0), None, Some(0.0)).h(NAV_H).offset(0.0, pill_y).radius(NAV_H * 0.5).bg(PILL_ACTIVE))
         .child(nav_row(ui, id("nav-home"), "Home", if shell.tab == Tab::Home { "homeFilled" } else { "home" }, shell.tab == Tab::Home, expanded, label_alpha))
         .child(nav_row(ui, id("nav-search"), "Search", if shell.tab == Tab::Search { "searchFilled" } else { "search" }, shell.tab == Tab::Search, expanded, label_alpha))
         .child(nav_row(ui, id("nav-library"), "Library", if shell.tab == Tab::Library { "libraryFilled" } else { "library" }, shell.tab == Tab::Library, expanded, label_alpha))
@@ -142,12 +156,9 @@ pub(super) fn sidebar(shell: &mut Shell, ui: &mut Ui, scene: &mut Scene, text_sy
         .w_full()
         .h_full()
         .pad(top_pad, 8.0, 10.0, 8.0)
-        .radius(PANEL_RADIUS)
-        .bg(PANEL)
-        .stroke(1.0, BORDER_SUBTLE)
         .clip()
         .child(header)
-        .child(divider())
+        .child(div().h(14.0).no_shrink())
         .child(nav)
         .child(divider())
         .child(playlists)
@@ -159,22 +170,22 @@ pub(super) fn sidebar(shell: &mut Shell, ui: &mut Ui, scene: &mut Scene, text_sy
 fn nav_row<'a>(ui: &mut Ui, me: Id, label: &'static str, glyph: &'static str, selected: bool, expanded: bool, label_alpha: f32) -> El<'a> {
     let h = hover(ui, me);
     let press = bounce(ui, me, 1.0, 0.96);
-    let bg = if selected { PILL_ACTIVE } else { SURFACE_HOVER.with_alpha(h) };
+    let bg = SURFACE_HOVER.with_alpha(if selected { 0.0 } else { h });
     let fg = if selected { TEXT } else { TEXT_SECONDARY.lerp(TEXT, h) };
     row()
         .id(me)
         .w_full()
-        .h(36.0)
-        .px(if expanded { 10.0 } else { 0.0 })
-        .gap(10.0)
-        .radius(10.0)
+        .h(NAV_H)
+        .px(if expanded { 14.0 } else { 0.0 })
+        .gap(12.0)
+        .radius(NAV_H * 0.5)
         .align_center()
         .justify_center()
         .no_shrink()
         .bg(bg)
         .scale(press)
-        .child(row().size(20.0, 20.0).center().no_shrink().child(icon(glyph, 17.0, fg)))
-        .child_if(expanded, || text(label, bold(13.0, fg).lines(1)).grow(1.0).min_w(0.0).opacity(label_alpha))
+        .child(row().size(20.0, 20.0).center().no_shrink().child(icon(glyph, 18.0, fg)))
+        .child_if(expanded, || text(label, bold(14.0, fg).lines(1)).grow(1.0).min_w(0.0).opacity(label_alpha))
 }
 
 #[allow(clippy::too_many_arguments)]

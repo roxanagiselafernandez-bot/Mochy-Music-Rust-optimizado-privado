@@ -1,5 +1,6 @@
 // the full player, the cover (or a live animated one) either melting edge to edge into the warped wash or sitting as a square card, roomy lyrics with romanisation, shuffle and repeat, and controls that hide themselves
 
+use super::audiolab;
 use super::cover_fade;
 use super::player_square::{self, Card};
 use super::settings_prefs::{animations_enabled, blur_enabled, element_blur_enabled, high_bloom_enabled, romanize_enabled, square_player};
@@ -133,7 +134,7 @@ const DISSOLVE: f32 = 280.0;
 
 // the phone's backdrop, the soft cover warped over the screen at 1.6x so its edges never show, under a 22% shade
 pub(super) const WARP_ZOOM: f32 = 1.6;
-pub(super) const WARP_SHADE: f32 = 0.22;
+pub(super) const WARP_SHADE: f32 = 0.87;
 
 // an animated cover's blurred copy, flipped across the cover's right edge and gone by 85% of the way across (HorizontalCoverReflection)
 const MIRROR_STRENGTH: f32 = 0.9;
@@ -157,6 +158,7 @@ const CORNER_HEIGHT: f32 = 360.0;
 pub(super) fn controls_hide_in(shell: &Shell, time: f32) -> Option<f32> {
     if !shell.playing()
         || shell.queue_open
+        || shell.lab_open
         || shell.sheet.is_open()
         || shell.lyrics_menu.is_some()
         || shell.settings_ui.open
@@ -233,6 +235,7 @@ fn content(shell: &mut Shell, ui: &mut Ui, scene: &mut Scene, text_system: &mut 
         || ui.input.down
         || !shell.playing()
         || shell.queue_open
+        || shell.lab_open
         || shell.sheet.is_open()
         || shell.lyrics_menu.is_some()
         || shell.settings_ui.open
@@ -300,7 +303,8 @@ fn content(shell: &mut Shell, ui: &mut Ui, scene: &mut Scene, text_system: &mut 
     let swap = ui.flag(id("fp-queue-open"), shell.queue_open, if anim { 0.3 } else { 0.0 });
     let lyric_x = w * LYRICS_FROM;
     let column = Rect::new(lyric_x, 0.0, (w - lyric_x - 20.0).max(200.0), h);
-    if swap < 0.999 {
+    let lab = ui.flag(id("fp-lab-open"), shell.lab_open, if anim { 0.3 } else { 0.0 });
+    if swap < 0.999 && lab < 0.999 {
         let scale_pref = (shell.settings.lyrics_size as f32).clamp(0.8, 1.35);
         // bigger editorial default size and generous line spacing toward the bottom, with wide right pad so 1.06x active scale + blur never clips
         let size = ((w * 0.032).clamp(32.0, 56.0) * scale_pref).clamp(24.0, 68.0);
@@ -325,12 +329,16 @@ fn content(shell: &mut Shell, ui: &mut Ui, scene: &mut Scene, text_system: &mut 
         let now = shell.lyrics_clock();
         let sung = lyrics::sung_line(&shell.lyrics, now);
         lyrics::follow(ui, &look, &shell.lyrics, sung);
-        let words = col().w_full().h_full().opacity(1.0 - swap).offset(0.0, -16.0 * swap).child(lyrics::view(ui, &shell.lyrics, sung, &look, now));
+        let words = col().w_full().h_full().opacity((1.0 - swap) * (1.0 - lab)).offset(0.0, -16.0 * swap.max(lab)).child(lyrics::view(ui, &shell.lyrics, sung, &look, now));
         ui.render(scene, text_system, words, column);
     }
     if swap > 0.001 {
         let list = queue::view(shell, ui, s, h * 0.14, 150.0);
         ui.render(scene, text_system, col().w_full().h_full().opacity(swap).offset(0.0, 16.0 * (1.0 - swap)).child(list), column);
+    }
+    if lab > 0.001 {
+        let panel = audiolab::pane(shell, ui, h).opacity(lab).offset(0.0, 16.0 * (1.0 - lab));
+        ui.render(scene, text_system, panel, Rect::new(column.x, 0.0, column.w.min(560.0).min(w - column.x - 160.0).max(280.0), h));
     }
 
     // close and real os fullscreen buttons softly dim until hovered, sitting top-left over the cover on windows and linux so top-right stays clear for window controls
@@ -648,6 +656,7 @@ pub(super) fn round_button<'a>(ui: &mut Ui, me: Id, glyph: El<'a>, size: f32) ->
 fn corner_buttons<'a>(shell: &Shell, ui: &mut Ui, speaker: Option<El<'a>>, glass_on: bool) -> El<'a> {
     let more = id("fp-more");
     let queue = id("fp-queue");
+    let lab = id("fp-lab");
     let source = id("fp-lyrics-src");
     let disc = |ui: &mut Ui, me, name: &'static str, on: bool| {
         let lit = hover(ui, me);
@@ -703,6 +712,7 @@ fn corner_buttons<'a>(shell: &Shell, ui: &mut Ui, speaker: Option<El<'a>>, glass
     buttons
         .child(disc(ui, source, "lyrics", shell.lyrics_menu.is_some()))
         .child(disc(ui, more, "more", shell.sheet.is_open()))
+        .child(row().gap(10.0).align_center().child(text("AudioLab", bold(15.0, Color::WHITE.with_alpha(0.7)))).child(disc(ui, lab, "graphicEq", shell.lab_open)))
         .child(row().gap(10.0).align_center().child(text("Queue", bold(15.0, Color::WHITE.with_alpha(0.7)))).child(disc(ui, queue, "queue", shell.queue_open)))
 }
 

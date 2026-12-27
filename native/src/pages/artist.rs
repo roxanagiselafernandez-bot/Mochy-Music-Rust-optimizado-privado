@@ -6,7 +6,7 @@ use super::Covers;
 use crate::backend::ArtistData;
 use crate::canvas::{apple_art, apple_art_format, ArtistEditorial};
 use crate::gfx::{Color, Fill, ImageId, Rect};
-use crate::theme::{bold, font, ACCENT, ACCENT_INK, BORDER_SUBTLE, PANEL, SURFACE, SURFACE_HOVER, TEXT, TEXT_SECONDARY};
+use crate::theme::{bold, font, ACCENT, ACCENT_INK, BORDER_SUBTLE, BG, SURFACE, SURFACE_HOVER, TEXT, TEXT_SECONDARY};
 use crate::ui::{col, div, icon, id, image, paint, row, sub, text, text_raw, El, Painter, Ui};
 use crate::widgets::{bounce, hover};
 use mochy_core::youtube::models::{ArtistPage, SongItem, YTItem};
@@ -127,7 +127,7 @@ impl ArtistView {
                 (None, None) => p.scene.fill(pic, 0.0, SURFACE),
             }
             p.scene.fill(r, 0.0, Color::BLACK.with_alpha(0.28));
-            p.scene.fill(r, 0.0, Fill::Linear { from: (0.0, r.y + r.h * 0.36), to: (0.0, r.bottom()), start: Color::TRANSPARENT, end: PANEL });
+            p.scene.fill(r, 0.0, Fill::Linear { from: (0.0, r.y + r.h * 0.36), to: (0.0, r.bottom()), start: Color::TRANSPARENT, end: BG });
             p.scene.pop_clip();
         })
         .absolute(Some(0.0), Some(0.0), None, Some(0.0))

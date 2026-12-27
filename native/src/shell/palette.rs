@@ -99,10 +99,10 @@ fn entries(shell: &Shell) -> Vec<Entry> {
         ("New smart playlist", "", Command::NewSmartPlaylist),
         ("Import a playlist (Spotify / CSV)", "", Command::ImportPlaylist),
     ];
-    let mut list: Vec<Entry> = fixed.into_iter().map(|(label, hint, command)| Entry { label: label.to_string(), hint, command }).collect();
+    let mut list: Vec<Entry> = fixed.into_iter().map(|(label, hint, command)| Entry { label: crate::i18n::tr_str(label).to_string(), hint, command }).collect();
     if let Some(snap) = shell.library.snapshot() {
         list.extend(snap.playlists.iter().map(|p| Entry {
-            label: format!("Playlist: {}", p.name),
+            label: crate::i18n::tr(format!("Playlist: {}", p.name).into()).into_owned(),
             hint: "",
             command: Command::OpenPlaylist { id: p.id.clone(), name: p.name.clone() },
         }));
@@ -115,7 +115,7 @@ fn shown(shell: &Shell, query: &str) -> Vec<Entry> {
     let mut found: Vec<Entry> = entries(shell).into_iter().filter(|e| matches(&e.label, query)).take(SHOWN - 1).collect();
     let query = query.trim();
     if !query.is_empty() {
-        found.push(Entry { label: format!("Search YouTube Music for \u{201c}{query}\u{201d}"), hint: "", command: Command::Search(query.to_string()) });
+        found.push(Entry { label: crate::i18n::tr(format!("Search YouTube Music for \u{201c}{query}\u{201d}").into()).into_owned(), hint: "", command: Command::Search(query.to_string()) });
     }
     found
 }

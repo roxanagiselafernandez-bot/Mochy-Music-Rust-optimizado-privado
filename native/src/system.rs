@@ -8,14 +8,14 @@ pub(crate) const MOBILE: bool = cfg!(any(target_os = "android", target_os = "ios
 // a file to open, from the system's picker
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
 pub(crate) async fn pick_file(title: &str, kind: &str, extensions: &[&str]) -> Option<PathBuf> {
-    rfd::AsyncFileDialog::new().set_title(title).add_filter(kind, extensions).pick_file().await.map(|f| f.path().to_path_buf())
+    rfd::AsyncFileDialog::new().set_title(crate::i18n::tr(title.into())).add_filter(kind, extensions).pick_file().await.map(|f| f.path().to_path_buf())
 }
 
 // multiple files to open in-place without copying
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
 pub(crate) async fn pick_files(title: &str, kind: &str, extensions: &[&str]) -> Vec<PathBuf> {
     rfd::AsyncFileDialog::new()
-        .set_title(title)
+        .set_title(crate::i18n::tr(title.into()))
         .add_filter(kind, extensions)
         .pick_files()
         .await
@@ -26,18 +26,18 @@ pub(crate) async fn pick_files(title: &str, kind: &str, extensions: &[&str]) -> 
 // the same, for code already off the main thread that can wait on the picker
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
 pub(crate) fn pick_file_now(title: &str, kind: &str, extensions: &[&str]) -> Option<PathBuf> {
-    rfd::FileDialog::new().set_title(title).add_filter(kind, extensions).pick_file()
+    rfd::FileDialog::new().set_title(crate::i18n::tr(title.into())).add_filter(kind, extensions).pick_file()
 }
 
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
 pub(crate) async fn pick_folder(title: &str) -> Option<PathBuf> {
-    rfd::AsyncFileDialog::new().set_title(title).pick_folder().await.map(|f| f.path().to_path_buf())
+    rfd::AsyncFileDialog::new().set_title(crate::i18n::tr(title.into())).pick_folder().await.map(|f| f.path().to_path_buf())
 }
 
 // where to save a new file, suggesting a name
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
 pub(crate) async fn save_file(title: &str, name: &str, kind: &str, extensions: &[&str]) -> Option<PathBuf> {
-    rfd::AsyncFileDialog::new().set_title(title).set_file_name(name).add_filter(kind, extensions).save_file().await.map(|f| f.path().to_path_buf())
+    rfd::AsyncFileDialog::new().set_title(crate::i18n::tr(title.into())).set_file_name(name).add_filter(kind, extensions).save_file().await.map(|f| f.path().to_path_buf())
 }
 
 #[cfg(not(any(target_os = "android", target_os = "ios")))]

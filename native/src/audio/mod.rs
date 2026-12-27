@@ -2,8 +2,13 @@
 
 mod decode;
 pub mod eq;
-pub mod fx;
+pub mod fx_more;
+pub mod lab;
+pub mod mixer;
 mod output;
+mod speed;
+pub mod phone;
+pub mod room;
 pub mod stream;
 
 pub use output::{devices as output_devices, OutputChoice};
@@ -59,6 +64,8 @@ pub struct AudioStats {
     pub output_device: Option<String>,
     pub output_rate: u32,
     pub output_channels: usize,
+    // the output looks like a speaker, unless the user said otherwise
+    pub output_speaker: bool,
     pub volume: f32,
     pub eq_bands: Option<usize>,
     pub crossfade_secs: f32,
@@ -88,7 +95,10 @@ pub(crate) struct Shared {
     pub error: Mutex<Option<String>>,
     pub decoded: Mutex<DecodedMeta>,
     pub eq: eq::EqControl,
-    pub fx: fx::FxControl,
+    pub lab: lab::Control,
+    // playback speed as two f32s in bits, see lab::Playback::rates
+    pub tempo: AtomicU32,
+    pub ratio: AtomicU32,
 }
 
 impl Default for Shared {
@@ -109,12 +119,21 @@ impl Default for Shared {
             error: Mutex::new(None),
             decoded: Mutex::new(DecodedMeta::default()),
             eq: eq::EqControl::default(),
-            fx: fx::FxControl::default(),
+            lab: lab::Control::default(),
+            tempo: AtomicU32::new(1.0f32.to_bits()),
+            ratio: AtomicU32::new(1.0f32.to_bits()),
         }
     }
 }
 
 impl Shared {
+    fn set_lab(&self, lab: &lab::Lab) {
+        let (tempo, ratio) = lab.playback.rates();
+        self.tempo.store(tempo.to_bits(), Ordering::Release);
+        self.ratio.store(ratio.to_bits(), Ordering::Release);
+        self.lab.set(lab.clone());
+    }
+
     pub fn fail(&self, message: String) {
         if let Ok(mut e) = self.error.lock() {
             *e = Some(message);
@@ -138,6 +157,7 @@ pub struct Player {
     queued: Option<Song>,
     volume: f32,
     eq: eq::EqSettings,
+    lab: lab::Lab,
     device_checked: Instant,
     // the speaker's beat count last seen and when it last moved
     heard: (u64, Instant),
@@ -164,6 +184,7 @@ impl Player {
             queued: None,
             volume: 1.0,
             eq: eq::EqSettings::default(),
+            lab: lab::Lab::default(),
             device_checked: Instant::now(),
             heard: (0, Instant::now()),
             preferred: None,
@@ -296,9 +317,16 @@ impl Player {
     }
 
     // the equalizer takes effect within one audio callback, with no gap in the sound
-    // reverb and 8d, picked up by the speaker the same way the equalizer is
-    pub fn set_fx(&self, settings: fx::FxSettings) {
-        self.shared.fx.set(settings);
+    // the audio lab, picked up by the speaker the same way the equalizer is
+    pub fn set_lab(&mut self, settings: lab::Lab) {
+        self.shared.set_lab(&settings);
+        self.lab = settings;
+        self.set_volume(self.volume);
+    }
+
+    /// Where the 8d is in its turn, in radians: 0 ahead, a quarter turn to the right.
+    pub fn orbit_phase(&self) -> f32 {
+        self.shared.lab.phase()
     }
 
     pub fn set_eq(&mut self, settings: eq::EqSettings) {
@@ -320,7 +348,7 @@ impl Player {
 
     pub fn set_volume(&mut self, volume: f32) {
         self.volume = volume.clamp(0.0, 1.0);
-        self.shared.gain.store(self.volume.to_bits(), Ordering::Release);
+        self.shared.gain.store(self.lab.volume.gain(self.volume).to_bits(), Ordering::Release);
     }
 
     // seconds into the song, from what the speaker has actually played
@@ -360,6 +388,7 @@ impl Player {
             output_device: out.device_name.clone(),
             output_rate: out.rate,
             output_channels: out.channels,
+            output_speaker: out.speaker,
             volume: self.volume,
             eq_bands: self.eq.enabled.then_some(self.eq.bands.len()),
             crossfade_secs: self.crossfade(),
@@ -469,9 +498,10 @@ impl Player {
     fn fresh_shared(&self) -> Arc<Shared> {
         let fresh = Arc::new(Shared::default());
         fresh.paused.store(self.paused(), Ordering::Release);
-        fresh.gain.store(self.volume.to_bits(), Ordering::Release);
+        fresh.gain.store(self.lab.volume.gain(self.volume).to_bits(), Ordering::Release);
         fresh.crossfade_ms.store(self.shared.crossfade_ms.load(Ordering::Acquire), Ordering::Release);
         fresh.eq.set(self.eq.clone());
+        fresh.set_lab(&self.lab);
         fresh
     }
 
@@ -512,4 +542,65 @@ impl Player {
 // loudness evening, louder songs come down and quiet ones up a little, within limits
 fn evening(loudness_db: Option<f64>) -> f32 {
     loudness_db.map_or(1.0, |db| 10f32.powf(-db as f32 / 20.0).clamp(0.18, 1.4))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Plays through the real sound card, muted: run by hand with --ignored.
+    #[test]
+    #[ignore]
+    fn speed_moves_the_position_and_the_lab_survives_a_reopen() {
+        let rate = 44_100u32;
+        let samples = rate * 60;
+        let mut wav = Vec::new();
+        wav.extend_from_slice(b"RIFF");
+        wav.extend_from_slice(&(36 + samples * 4).to_le_bytes());
+        wav.extend_from_slice(b"WAVEfmt ");
+        wav.extend_from_slice(&16u32.to_le_bytes());
+        wav.extend_from_slice(&[1, 0, 2, 0]);
+        wav.extend_from_slice(&rate.to_le_bytes());
+        wav.extend_from_slice(&(rate * 4).to_le_bytes());
+        wav.extend_from_slice(&[4, 0, 16, 0]);
+        wav.extend_from_slice(b"data");
+        wav.extend_from_slice(&(samples * 4).to_le_bytes());
+        for i in 0..samples {
+            let v = ((i as f32 * 0.03).sin() * 9000.0) as i16;
+            wav.extend_from_slice(&v.to_le_bytes());
+            wav.extend_from_slice(&v.to_le_bytes());
+        }
+        let path = std::env::temp_dir().join("mochy-speed-test.wav");
+        std::fs::write(&path, wav).unwrap();
+
+        let mut player = Player::new();
+        player.set_volume(0.0);
+        player.load(StreamBuffer::from_file(path).unwrap(), 60.0, None);
+        player.set_paused(false);
+        std::thread::sleep(Duration::from_secs(2));
+        let pace = |player: &Player| {
+            let from = player.position();
+            let at = Instant::now();
+            std::thread::sleep(Duration::from_secs(3));
+            (player.position() - from) / at.elapsed().as_secs_f64()
+        };
+        let normal = pace(&player);
+        let mut lab = lab::Lab { playback: lab::Playback { speed: 1.5, ..Default::default() }, ..Default::default() };
+        lab.room.enabled = true;
+        lab.mixer.enabled = true;
+        player.set_lab(lab.clone());
+        std::thread::sleep(Duration::from_millis(500));
+        let fast = pace(&player);
+        player.reopen();
+        std::thread::sleep(Duration::from_secs(1));
+        let reopened = pace(&player);
+        lab.playback = lab::Playback { speed: 0.85, preserve_pitch: false, semitones: 0.0 };
+        player.set_lab(lab);
+        std::thread::sleep(Duration::from_millis(500));
+        let slowed = pace(&player);
+        eprintln!("normal {normal:.3} fast {fast:.3} reopened {reopened:.3} slowed {slowed:.3} error {:?}", player.error());
+        for (got, want) in [(normal, 1.0), (fast, 1.5), (reopened, 1.5), (slowed, 0.85)] {
+            assert!((got - want).abs() < 0.06, "{got} instead of {want}");
+        }
+    }
 }

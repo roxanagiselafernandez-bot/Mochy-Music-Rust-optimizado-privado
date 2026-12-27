@@ -3,7 +3,7 @@
 use super::shelves::Frame;
 use super::Covers;
 use crate::gfx::{Color, Fill, ImageId, Rect};
-use crate::theme::{bold, font, ACCENT, ACCENT_INK, BG, PANEL, SURFACE, SURFACE_HOVER, TEXT, TEXT_SECONDARY};
+use crate::theme::{bold, font, ACCENT, ACCENT_INK, BG, SURFACE, SURFACE_HOVER, TEXT, TEXT_SECONDARY};
 use crate::ui::{col, div, icon, id, id_at, image, paint, row, text, Curve, El, Painter, Ui};
 use crate::widgets::{bounce, hover};
 use mochy_core::youtube::models::{FeedSection, HomePage, SongItem, YTItem};
@@ -473,7 +473,7 @@ impl Hero {
             return div().w_full().h(hero_h).no_shrink();
         }
 
-        let base_bg = if crate::system::MOBILE { BG } else { PANEL };
+        let base_bg = if crate::system::MOBILE { BG } else { BG };
         let usable = (frame.width - frame.content_x - frame.gutter).max(240.0);
         let art_h = hero_h + 44.0;
         let art_w = (frame.width * 0.48).min(art_h * 1.55).min(600.0).max(frame.width * 0.44);

@@ -10,7 +10,7 @@ use std::sync::Arc;
 use std::time::UNIX_EPOCH;
 use tokio::sync::RwLock;
 
-pub const AUDIO: &[&str] = &["flac", "mp3", "m4a", "aac", "alac", "ogg", "oga", "opus", "wav", "aif", "aiff"];
+pub const AUDIO: &[&str] = &["flac", "mp3", "m4a", "m4b", "aac", "alac", "ogg", "oga", "opus", "wav", "aif", "aiff", "mka", "caf"];
 const COVERS: &[&str] = &["cover.jpg", "cover.png", "folder.jpg", "folder.png", "front.jpg", "front.png", "album.jpg", "Cover.jpg", "Folder.jpg"];
 const MAX_TRACKS: usize = 50_000;
 // ignore tiny UI/notification blips during whole-OS discovery (explicit imports have no size floor)
@@ -534,9 +534,33 @@ impl LocalMusic {
     }
 }
 
+/// The file's replaygain as the loudness to take away in dB, like youtube's own
+/// measure. The phone's 3 dB preamp, and never louder than the peak allows.
+pub fn replay_gain(path: &Path) -> Option<f64> {
+    let tagged = lofty::read_from_path(path).ok()?;
+    let read = |key: ItemKey| {
+        let text = tagged.tags().iter().find_map(|t| t.get_string(key))?;
+        text.trim().trim_end_matches(|c: char| c.is_alphabetic()).trim().parse::<f64>().ok()
+    };
+    let gain = read(ItemKey::ReplayGainTrackGain).or_else(|| read(ItemKey::ReplayGainAlbumGain))?;
+    Some(loudness_of(gain, read(ItemKey::ReplayGainTrackPeak)))
+}
+
+fn loudness_of(gain_db: f64, peak: Option<f64>) -> f64 {
+    let room = peak.filter(|p| *p > 0.0).map_or(f64::INFINITY, |p| -20.0 * p.log10());
+    -(gain_db + 3.0).min(room)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn replay_gain_never_pushes_past_the_peak() {
+        assert_eq!(super::loudness_of(-8.0, Some(1.0)), 5.0);
+        assert_eq!(super::loudness_of(2.0, Some(1.0)), 0.0);
+        assert_eq!(super::loudness_of(2.0, None), -5.0);
+    }
 
     #[test]
     fn ids_are_stable_and_prefixed() {
