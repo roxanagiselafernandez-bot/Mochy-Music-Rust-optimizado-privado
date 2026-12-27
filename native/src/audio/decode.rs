@@ -180,7 +180,8 @@ impl Decoder {
                     self.queued = Some(Queued { buffer: fade.next.buffer, gain: fade.next.gain, duration: fade.next.duration });
                 }
                 if self.current.is_none() {
-                    self.current = self.finished.take();
+                    // opened afresh, a reader that got to the end of an m4a or webm gives nothing more after a seek
+                    self.current = self.finished.take().and_then(|t| Some(Track { session: open(t.buffer.clone(), self.rate).ok()?, ..t }));
                 }
                 if let Some(track) = &mut self.current {
                     self.ready.clear();
@@ -572,6 +573,30 @@ mod tests {
                 d.produce();
             }
             assert_eq!(d.ready.len(), 9_600, "the whole song, once more");
+        }
+    }
+
+    // the kind of file youtube sends, which behaves differently from a wav once it has been read to the end
+    #[test]
+    fn a_finished_m4a_plays_again_when_repeated() {
+        let song = include_bytes!("testdata/tone.m4a");
+        let buffer = StreamBuffer::new();
+        buffer.set_total(song.len() as u64);
+        buffer.push(song);
+        buffer.finish(true);
+        let mut d = Decoder { shared: Arc::default(), rate: 48_000, channels: 2, current: None, finished: None, queued: None, fade: None, ready: Vec::new(), written: 0 };
+        d.obey(Command::Load { buffer, gain: 1.0, duration: 1.0 });
+        while d.current.is_some() {
+            d.produce();
+        }
+        let whole = d.ready.len();
+        assert!(whole > 80_000, "decoded only {whole} samples");
+        for _ in 0..2 {
+            d.obey(Command::Seek(0.0));
+            while d.current.is_some() {
+                d.produce();
+            }
+            assert_eq!(d.ready.len(), whole, "the whole song, once more");
         }
     }
 
