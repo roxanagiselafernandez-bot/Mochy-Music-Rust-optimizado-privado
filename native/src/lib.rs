@@ -55,6 +55,10 @@ const UNFOCUSED_RESTRICT_AFTER: Duration = Duration::from_secs(5);
 // how often an idle visible window sweeps expired textures and text layouts
 const IDLE_SWEEP_INTERVAL: Duration = Duration::from_secs(5);
 
+// memory creeps back while music plays behind other windows, so it's handed back this often there,
+// and once this long after opening, when everything only the start needed has been used
+const TRIM_EVERY: Duration = Duration::from_secs(15);
+
 // short wait after the last frame so a gpu poll retires finished staging buffers
 const POST_FRAME_POLL_DELAY: Duration = Duration::from_millis(150);
 
@@ -269,6 +273,7 @@ struct Running {
     frame_stalled: bool,
     post_frame_poll: Option<Instant>,
     next_idle_sweep: Option<Instant>,
+    next_trim: Option<Instant>,
     // the resize edge under the pointer on a frameless window, and when and where the top strip was last pressed
     edge: Option<ResizeDirection>,
     chrome_pressed: Option<(Instant, (f32, f32))>,
@@ -639,6 +644,14 @@ impl ApplicationHandler for App {
             r.frame_stalled = true;
         }
         r.sync_background_state();
+        if r.next_trim.is_some_and(|at| now >= at) {
+            r.next_trim = None;
+            os_trim_memory();
+        }
+        // never while the window is in use, where taking pages back would cost a frame
+        if r.bg_trimmed || r.unfocused_trimmed {
+            r.next_trim.get_or_insert(now + TRIM_EVERY);
+        }
         #[cfg(not(any(target_os = "android", target_os = "ios")))]
         if let Some(token) = self.pending_raise.lock().ok().and_then(|mut p| p.take()) {
             r.raise_window(event_loop, token);
@@ -817,6 +830,7 @@ impl Running {
             frame_stalled: false,
             post_frame_poll: None,
             next_idle_sweep: None,
+            next_trim: Some(Instant::now() + TRIM_EVERY),
             edge: None,
             chrome_pressed: None,
             close_requested: false,
