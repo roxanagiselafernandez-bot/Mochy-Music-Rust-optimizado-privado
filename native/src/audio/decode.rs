@@ -80,6 +80,8 @@ struct Decoder {
     rate: u32,
     channels: usize,
     current: Option<Track>,
+    // the song that just ran out, kept so going back to its start (repeat does) has something to play
+    finished: Option<Track>,
     queued: Option<Queued>,
     fade: Option<Fade>,
     // samples ready for the ring, and the frames written into it so far
@@ -88,7 +90,7 @@ struct Decoder {
 }
 
 pub(crate) fn run(commands: Receiver<Command>, mut ring: Producer<f32>, shared: Arc<Shared>, out_rate: u32, out_channels: usize) {
-    let mut d = Decoder { shared, rate: out_rate, channels: out_channels, current: None, queued: None, fade: None, ready: Vec::new(), written: 0 };
+    let mut d = Decoder { shared, rate: out_rate, channels: out_channels, current: None, finished: None, queued: None, fade: None, ready: Vec::new(), written: 0 };
     loop {
         // when idle it sleeps until told to do something, and when busy it only glances at the mailbox between chunks
         let command = if d.current.is_none() && d.ready.is_empty() {
@@ -136,6 +138,7 @@ impl Decoder {
         match command {
             Command::Load { buffer, gain, duration } => {
                 self.ready.clear();
+                self.finished = None;
                 self.fade = None;
                 self.queued = None;
                 self.flush(0.0);
@@ -176,6 +179,9 @@ impl Decoder {
                 if let Some(fade) = self.fade.take() {
                     self.queued = Some(Queued { buffer: fade.next.buffer, gain: fade.next.gain, duration: fade.next.duration });
                 }
+                if self.current.is_none() {
+                    self.current = self.finished.take();
+                }
                 if let Some(track) = &mut self.current {
                     self.ready.clear();
                     track.session.seek(seconds);
@@ -187,6 +193,7 @@ impl Decoder {
             }
             Command::Stop => {
                 self.current = None;
+                self.finished = None;
                 self.queued = None;
                 self.fade = None;
                 self.ready.clear();
@@ -267,7 +274,7 @@ impl Decoder {
                 return;
             }
         }
-        self.current = None;
+        self.finished = self.current.take();
         self.shared.decoded_all.store(true, Ordering::Release);
     }
 
@@ -526,5 +533,53 @@ mod tests {
             checked += 1;
         }
         assert!(checked > 0);
+    }
+
+    // a tenth of a second of sound as a wav, played to its end by a decoder with no speaker
+    fn played_out() -> Decoder {
+        let data: Vec<u8> = (0..4_800i16).flat_map(|i| (i % 100 * 200).to_le_bytes().repeat(2)).collect();
+        let mut wav = b"RIFF".to_vec();
+        wav.extend((36 + data.len() as u32).to_le_bytes());
+        wav.extend(b"WAVEfmt ");
+        wav.extend(16u32.to_le_bytes());
+        for (value, size) in [(1u32, 2), (2, 2), (48_000, 4), (192_000, 4), (4, 2), (16, 2)] {
+            wav.extend(&value.to_le_bytes()[..size]);
+        }
+        wav.extend(b"data");
+        wav.extend((data.len() as u32).to_le_bytes());
+        wav.extend(&data);
+        let buffer = StreamBuffer::new();
+        buffer.set_total(wav.len() as u64);
+        buffer.push(&wav);
+        buffer.finish(true);
+        let mut d = Decoder { shared: Arc::default(), rate: 48_000, channels: 2, current: None, finished: None, queued: None, fade: None, ready: Vec::new(), written: 0 };
+        d.obey(Command::Load { buffer, gain: 1.0, duration: 0.1 });
+        while d.current.is_some() {
+            d.produce();
+        }
+        assert_eq!(d.ready.len(), 9_600);
+        assert!(d.shared.decoded_all.load(Ordering::Acquire));
+        d
+    }
+
+    #[test]
+    fn a_finished_song_plays_again_when_repeated() {
+        let mut d = played_out();
+        for _ in 0..2 {
+            d.obey(Command::Seek(0.0));
+            assert!(!d.shared.decoded_all.load(Ordering::Acquire));
+            while d.current.is_some() {
+                d.produce();
+            }
+            assert_eq!(d.ready.len(), 9_600, "the whole song, once more");
+        }
+    }
+
+    #[test]
+    fn a_stopped_song_stays_stopped() {
+        let mut d = played_out();
+        d.obey(Command::Stop);
+        d.obey(Command::Seek(0.0));
+        assert!(d.current.is_none());
     }
 }

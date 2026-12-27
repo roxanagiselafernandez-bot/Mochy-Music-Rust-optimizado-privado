@@ -577,4 +577,36 @@ mod tests {
         // the first one turns the room on in the middle of a song, so it may not be late either
         assert!(mean < 3.0 && first < 10.0, "mean {mean}, first {first}");
     }
+
+    // writes what each effect plays, sample by sample, into the folder MOCHY_AUDIO_RECORD names,
+    // so scripts/compare-audio.py can put two builds of the app side by side
+    #[test]
+    #[ignore]
+    fn record_every_effect() {
+        let Ok(folder) = std::env::var("MOCHY_AUDIO_RECORD") else { panic!("set MOCHY_AUDIO_RECORD") };
+        let base = Lab::default();
+        let mut mixer = base.clone();
+        mixer.mixer.enabled = true;
+        let mut spatial = base.clone();
+        spatial.spatial.mono = true;
+        let mut loudness = base.clone();
+        loudness.loudness.enabled = true;
+        let mut all = spatial.clone();
+        (all.room.enabled, all.reverb.enabled, all.eight_d.enabled, all.loudness.enabled) = (true, true, true, true);
+        let labs = [
+            ("nada", base.clone()),
+            ("reverberacion", Lab { reverb: Reverb { enabled: true, ..Reverb::default() }, ..base.clone() }),
+            ("8d", Lab { eight_d: EightD { enabled: true, ..EightD::default() }, ..base.clone() }),
+            ("sala-3d", Lab { room: Room { enabled: true, ..Room::default() }, ..base.clone() }),
+            ("mezclador", mixer),
+            ("espacial", spatial),
+            ("volumen-parejo", loudness),
+            ("todo", all),
+        ];
+        std::fs::create_dir_all(&folder).unwrap();
+        for (name, lab) in labs {
+            let bytes: Vec<u8> = play(&lab).iter().flat_map(|s| s.to_le_bytes()).collect();
+            std::fs::write(format!("{folder}/{name}.f32"), bytes).unwrap();
+        }
+    }
 }
