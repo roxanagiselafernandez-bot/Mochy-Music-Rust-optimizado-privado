@@ -1,10 +1,10 @@
 //! The rest of the phone's Audio FX: output, speed and pitch, spatial, loudness
 //! and the volume curve.
 
-use super::{chips, knob, percent};
+use super::{chips, knob, percent, section_head};
 use crate::audio::fx_more::SpatialMode;
 use crate::audio::lab::{Lab, Playback};
-use crate::shell::settings::{card_group, row_divider, section_title, toggle_row};
+use crate::shell::settings::{card_group, row_divider, toggle_row, toggle_row_note};
 use crate::theme::{font, TEXT_SECONDARY};
 use crate::ui::{col, id, text, El, Ui};
 
@@ -33,7 +33,7 @@ pub(super) fn output<'a>(ui: &mut Ui, lab: &mut Lab, device: &str, guess: bool) 
         None => {}
     }
     let now = if chosen.unwrap_or(guess) { "speakers" } else { "headphones" };
-    col().w_full().child(section_title("Listening on")).child(text(crate::i18n::tr(format!("{device} · {now}").into()).into_owned(), font(12.5, TEXT_SECONDARY)).margin(0.0, 0.0, 4.0, 8.0)).child(el)
+    col().w_full().child(section_head("Listening on", "Tell Mochy if these are speakers or headphones, so each effect suits them.")).child(text(crate::i18n::tr(format!("{device} · {now}").into()).into_owned(), font(12.5, TEXT_SECONDARY)).margin(0.0, 0.0, 4.0, 8.0)).child(el)
 }
 
 pub(super) fn speed<'a>(ui: &mut Ui, lab: &mut Lab) -> El<'a> {
@@ -57,7 +57,7 @@ pub(super) fn speed<'a>(ui: &mut Ui, lab: &mut Lab) -> El<'a> {
     let p = &mut lab.playback;
     let shown = format!("{:.2}×", p.speed);
     let speed = knob(ui, "lab-speed", "Speed", &mut p.speed, 0.25, 3.0, shown);
-    let (keep, flip) = toggle_row(ui, id("lab-keep-pitch"), None, "Keep the pitch", p.preserve_pitch);
+    let (keep, flip) = toggle_row_note(ui, id("lab-keep-pitch"), None, "Keep the pitch", ("Without this, faster sounds like a chipmunk and slower sounds deep.", TEXT_SECONDARY), p.preserve_pitch);
     p.preserve_pitch ^= flip;
     let mut group = card_group().child(speed).child(row_divider()).child(keep);
     if p.preserve_pitch {
@@ -65,7 +65,7 @@ pub(super) fn speed<'a>(ui: &mut Ui, lab: &mut Lab) -> El<'a> {
         group = group.child(row_divider()).child(knob(ui, "lab-pitch", "Pitch", &mut p.semitones, -12.0, 12.0, shown));
         p.semitones = p.semitones.round();
     }
-    col().w_full().child(section_title("Speed and pitch")).child(presets).child(group)
+    col().w_full().child(section_head("Speed and pitch", "Faster, slower, higher or lower. Slowed + reverb and Nightcore are the ones from TikTok.")).child(presets).child(group)
 }
 
 pub(super) fn spatial<'a>(ui: &mut Ui, lab: &mut Lab) -> El<'a> {
@@ -73,9 +73,9 @@ pub(super) fn spatial<'a>(ui: &mut Ui, lab: &mut Lab) -> El<'a> {
     let s = &mut lab.spatial;
     let (on_row, flip) = toggle_row(ui, id("lab-spatial-on"), None, "Spatial audio", s.enabled);
     s.enabled ^= flip;
-    let (mono, flip_mono) = toggle_row(ui, id("lab-mono"), None, "Mono", s.mono);
+    let (mono, flip_mono) = toggle_row_note(ui, id("lab-mono"), None, "Mono", ("The same sound in both ears, handy with a single earbud.", TEXT_SECONDARY), s.mono);
     s.mono ^= flip_mono;
-    let mut body = col().w_full().child(section_title("Spatial")).child(card_group().child(on_row).child(row_divider()).child(mono));
+    let mut body = col().w_full().child(section_head("Spatial", "Makes headphones feel less inside your head, closer to listening to speakers.")).child(card_group().child(on_row).child(row_divider()).child(mono));
     if !s.enabled {
         return body;
     }
@@ -87,7 +87,7 @@ pub(super) fn spatial<'a>(ui: &mut Ui, lab: &mut Lab) -> El<'a> {
     if let Some(i) = mode {
         s.mode = MODES[i];
     }
-    body = body.child(modes);
+    body = body.child(modes).child(note(if s.mode == SpatialMode::Crossfeed { "Lets each ear hear a little of the other side, so old stereo songs tire less." } else { "Pretends there are two speakers in front of you." }));
     if s.mode == SpatialMode::Crossfeed {
         const FEEDS: [(f32, f32); 3] = [(700.0, 4.5), (700.0, 6.0), (650.0, 9.5)];
         let active = FEEDS.iter().position(|(c, f)| *c == s.cutoff_hz && *f == s.feed_db);
@@ -113,7 +113,7 @@ pub(super) fn loudness<'a>(ui: &mut Ui, lab: &mut Lab) -> El<'a> {
     let l = &mut lab.loudness;
     let (on_row, flip) = toggle_row(ui, id("lab-loud-on"), None, "Loudness", l.enabled);
     l.enabled ^= flip;
-    let body = col().w_full().child(section_title("Loudness")).child(card_group().child(on_row));
+    let body = col().w_full().child(section_head("Loudness", "Makes everything louder and more even. Night is good for listening low without missing anything.")).child(card_group().child(on_row));
     if !l.enabled {
         return body;
     }
@@ -134,7 +134,7 @@ pub(super) fn volume<'a>(ui: &mut Ui, lab: &mut Lab) -> El<'a> {
     let v = &mut lab.volume;
     let (on_row, flip) = toggle_row(ui, id("lab-curve-on"), None, "Volume curve", v.enabled);
     v.enabled ^= flip;
-    let body = col().w_full().child(section_title("Volume")).child(card_group().child(on_row));
+    let body = col().w_full().child(section_head("Volume", "Changes how the volume slider climbs, so low volumes are easier to set.")).child(card_group().child(on_row));
     if !v.enabled {
         return body;
     }

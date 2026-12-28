@@ -446,7 +446,6 @@ pub(super) fn toggle_row<'a>(
     toggle_row_inner(ui, me, icon_name, title, None, on)
 }
 
-#[cfg(target_os = "linux")]
 pub(super) fn toggle_row_note<'a>(
     ui: &mut Ui,
     me: Id,

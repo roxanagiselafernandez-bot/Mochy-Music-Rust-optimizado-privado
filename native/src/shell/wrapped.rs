@@ -4,7 +4,7 @@
 use super::settings::action_pill;
 use super::settings_prefs::animations_enabled;
 use super::Shell;
-use crate::gfx::{Color, Rect, Scene, TextSystem, TextStyle};
+use crate::gfx::{Backdrop, Color, Rect, Scene, TextSystem, TextStyle};
 use crate::i18n::tr;
 use crate::theme::{bold, font};
 use crate::ui::{col, div, id, id_at, image, row, text, text_raw, El, Ui};
@@ -14,6 +14,7 @@ const PAGES: usize = 7;
 const PAGE_SECS: f32 = 8.0;
 const SONG_ART: f32 = 260.0;
 const ROW_ART: f32 = 52.0;
+const ARTIST_ART: f32 = 210.0;
 
 // the two colours of each page's background, top and bottom, and the one its circles are in
 const COLORS: [(u32, u32, u32); PAGES] = [
@@ -66,6 +67,25 @@ fn kind_of_listener(peak: usize) -> (&'static str, &'static str) {
         19..=23 => ("Evening listener", "When the day ends, your music begins."),
         _ => ("Night owl", "While everyone sleeps, you press play."),
     }
+}
+
+// a playful fan level out of someone's own plays. nobody else's plays are known here, so it is a generous guess and
+// not a measured ranking
+fn fan_top(plays: usize) -> &'static str {
+    match plays {
+        400.. => "0.1",
+        150.. => "0.5",
+        50.. => "1",
+        25.. => "2",
+        10.. => "3",
+        _ => "5",
+    }
+}
+
+fn fan_level(plays: usize) -> String {
+    let top = fan_top(plays);
+    let top = if tr("Import".into()) == "Import" { top.to_owned() } else { top.replace('.', ",") };
+    said(format!("Fan level: top {top}%"))
 }
 
 // 12345 as 12.345 or 12,345
@@ -130,11 +150,29 @@ pub(super) fn draw(shell: &mut Shell, ui: &mut Ui, scene: &mut Scene, text_syste
     let full = Rect::new(0.0, 0.0, w, h);
     let (top, bottom, glow) = COLORS[page];
     ui.render(scene, text_system, div().id(id("wrapped-on")).w_full().h_full().opacity(open).bg_vertical(Color::hex(top), Color::hex(bottom)), full);
+    let artist_cover = recap.stats.top_artists.first().and_then(|best| {
+        let songs = &recap.stats.top_songs;
+        songs.iter().find(|e| e.song.artist_names().contains(&best.name)).map(|e| e.song.thumbnail.clone())
+    });
+    // the pages about one song or one artist take their colours from the cover, blurred over the whole window
+    let washed = match page {
+        2 => recap.stats.top_songs.first().map(|e| e.song.thumbnail.clone()),
+        4 => artist_cover.clone(),
+        _ => None,
+    };
+    if let Some(picture) = washed.and_then(|url| shell.images.soft(&shell.backend, &url)) {
+        let side = w.max(h) * 1.1;
+        scene.image(picture, Rect::new((w - side) * 0.5, (h - side) * 0.5, side, side), 0.0, 0.75 * open * come(0.0));
+    }
     let drift = age * 0.25;
     for (x, y, size, alpha) in [(0.1 + 0.03 * drift.sin(), 0.88, 0.62, 0.20), (0.92, 0.12 + 0.04 * drift.cos(), 0.46, 0.16), (0.8, 0.95 - 0.03 * drift.sin(), 0.24, 0.28)] {
         let size = size * w.min(h) * (0.9 + 0.1 * come(0.0));
         scene.fill(Rect::new(x * w - size * 0.5, y * h - size * 0.5, size, size), size * 0.5, Color::hex(glow).with_alpha(alpha * open));
     }
+
+    // melts the circles and the cover into one soft light, and darkens it so white words read on any cover
+    scene.backdrop(Backdrop::blur(full, 70.0).saturation(1.3).opacity(open));
+    scene.fill(full, 0.0, Color::BLACK.with_alpha(0.28 * open));
 
     let stats = &recap.stats;
     let big = (w * 0.1).clamp(48.0, 120.0);
@@ -144,10 +182,21 @@ pub(super) fn draw(shell: &mut Shell, ui: &mut Ui, scene: &mut Scene, text_syste
         None => div().size(size, size).radius(radius).bg(soft(0.14)).no_shrink(),
     };
     let body = match page {
-        0 => middle()
+        0 => {
+            // the covers of the year side by side, the one played most in the middle and the biggest
+            let mut covers = row().justify_center().align_center().gap(14.0);
+            for (i, (place, size)) in [(3, 84.0), (1, 112.0), (0, 150.0), (2, 112.0), (4, 84.0)].into_iter().enumerate() {
+                if let Some(entry) = stats.top_songs.get(place) {
+                    let cover = art(shell, &entry.song.thumbnail, size, 14.0).shadow(12.0, 30.0, Color::BLACK.with_alpha(0.4));
+                    covers = covers.child(shown(cover, 0.2 + 0.1 * i as f32));
+                }
+            }
+            middle()
+            .child(covers.margin(0.0, 0.0, 14.0, 0.0))
             .child(shown(text_raw(recap.year.to_string(), bold(big * 1.5, Color::WHITE)), 0.15))
             .child(shown(text("Your year in music", bold(34.0, Color::WHITE)), 0.45))
-            .child(shown(text("Let's see what you listened to.", font(17.0, soft(0.8))), 0.75)),
+            .child(shown(text("Let's see what you listened to.", font(17.0, soft(0.8))), 0.75))
+        }
         1 => {
             let counted = (stats.minutes as f32 * come(0.2)).round() as i64;
             let whole_days = stats.minutes / 1440;
@@ -196,9 +245,20 @@ pub(super) fn draw(shell: &mut Shell, ui: &mut Ui, scene: &mut Scene, text_syste
                 }
                 middle()
                     .child(shown(text("Your artist of the year", font(20.0, soft(0.85))), 0.0))
-                    .child(shown(text_raw(best.name.clone(), one(bold(big, Color::WHITE))).max_w(w - 80.0), 0.25))
-                    .child(shown(text_raw(said(format!("{} plays", best.plays)), bold(18.0, Color::hex(glow))), 0.5))
-                    .child(rest.max_w(w - 120.0).margin(26.0, 0.0, 0.0, 0.0))
+                    .child_opt(artist_cover.map(|url| {
+                        let picture = art(shell, &url, ARTIST_ART, ARTIST_ART * 0.5).shadow(18.0, 44.0, Color::BLACK.with_alpha(0.45));
+                        shown(picture, 0.1).margin(8.0, 0.0, 8.0, 0.0)
+                    }))
+                    .child(shown(text_raw(best.name.clone(), one(bold(big * 0.75, Color::WHITE))).max_w(w - 80.0), 0.25))
+                    .child(shown(text_raw(said(format!("{} plays", best.plays)), font(18.0, soft(0.85))), 0.5))
+                    .child(
+                        shown(
+                            row().h(46.0).px(24.0).radius(23.0).align_center().bg(Color::WHITE).child(text_raw(fan_level(best.plays), one(bold(19.0, Color::hex(0x111111))))),
+                            0.7,
+                        )
+                        .margin(8.0, 0.0, 0.0, 0.0),
+                    )
+                    .child(rest.max_w(w - 120.0).margin(18.0, 0.0, 0.0, 0.0))
             }
             None => middle(),
         },
@@ -252,6 +312,7 @@ pub(super) fn draw(shell: &mut Shell, ui: &mut Ui, scene: &mut Scene, text_syste
                 )
                 .child(row().w_full().align_start().gap(18.0).child(column("Top songs", songs)).child(column("Top artists", artists)))
                 .child(row().w_full().gap(18.0).child(number(grouped(stats.minutes), "minutes")).child(number(grouped(stats.best_streak as i64), "days in a row")))
+                .child_opt(stats.top_artists.first().map(|best| text_raw(format!("{} · {}", best.name, fan_level(best.plays)), one(bold(14.0, Color::WHITE))).max_w(352.0)))
                 .child(text_raw("Mochy Music", bold(12.0, soft(0.7))));
             middle()
                 .child(shown(poster, 0.1))
@@ -293,6 +354,12 @@ mod tests {
         assert_eq!(story.page, Some(0));
         (0..20).for_each(|_| story.step(true));
         assert_eq!(story.page, Some(PAGES - 1));
+    }
+
+    #[test]
+    fn more_plays_never_make_a_worse_fan() {
+        let tops: Vec<f32> = [0, 10, 25, 50, 150, 400, 9000].iter().map(|plays| fan_top(*plays).parse().unwrap()).collect();
+        assert!(tops.windows(2).all(|pair| pair[1] <= pair[0]), "{tops:?}");
     }
 
     #[test]

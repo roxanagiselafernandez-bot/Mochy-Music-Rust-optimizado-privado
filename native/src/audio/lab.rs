@@ -90,6 +90,14 @@ pub struct Lab {
     pub outputs: BTreeMap<String, bool>,
 }
 
+impl Lab {
+    /// everything back to how it came, except the saved mixes and what each output is
+    pub fn as_new(&self) -> Self {
+        let mixer = Mixer { next_uid: self.mixer.next_uid, ..Mixer::default() };
+        Self { mixer, mixes: self.mixes.clone(), outputs: self.outputs.clone(), ..Self::default() }
+    }
+}
+
 #[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
 pub struct Mix {
     pub name: String,
@@ -449,6 +457,19 @@ fn from_pcm(pcm: &[i16], buffer: &mut [f32]) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn starting_over_keeps_what_was_saved() {
+        let mut lab = Lab::default();
+        lab.reverb.enabled = true;
+        lab.playback.speed = 2.0;
+        lab.mixer.enabled = true;
+        lab.outputs.insert("Parlantes".into(), true);
+        lab.mixes.push(Mix { name: "Mía".into(), mixer: Mixer::default() });
+        let back = lab.as_new();
+        assert!(!back.reverb.enabled && !back.mixer.enabled && back.playback == Playback::default());
+        assert_eq!((back.outputs.len(), back.mixes.len()), (1, 1));
+    }
 
     fn song() -> Vec<f32> {
         (0..48_000).flat_map(|i| {

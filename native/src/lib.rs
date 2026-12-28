@@ -58,6 +58,11 @@ const IDLE_SWEEP_INTERVAL: Duration = Duration::from_secs(5);
 // memory creeps back while music plays behind other windows, so it's handed back this often there,
 // and once this long after opening, when everything only the start needed has been used
 const TRIM_EVERY: Duration = Duration::from_secs(15);
+// opening leaves behind what the window, fonts and shaders took to get ready, handed back once the first frames are out
+const FIRST_TRIM: Duration = Duration::from_millis(1500);
+// in use, memory is looked at this often and only handed back when it grew past the cap, so an ordinary frame never pays for it
+const MEMORY_CHECK_EVERY: Duration = Duration::from_secs(5);
+const MEMORY_CAP: usize = 140 << 20;
 
 // short wait after the last frame so a gpu poll retires finished staging buffers
 const POST_FRAME_POLL_DELAY: Duration = Duration::from_millis(150);
@@ -660,12 +665,11 @@ impl ApplicationHandler for App {
         }
         r.sync_background_state();
         if r.next_trim.is_some_and(|at| now >= at) {
-            r.next_trim = None;
-            os_trim_memory();
-        }
-        // never while the window is in use, where taking pages back would cost a frame
-        if r.bg_trimmed || r.unfocused_trimmed {
-            r.next_trim.get_or_insert(now + TRIM_EVERY);
+            let trims = r.bg_trimmed || r.unfocused_trimmed || memory_in_use() > MEMORY_CAP;
+            if trims {
+                os_trim_memory();
+            }
+            r.next_trim = Some(now + if trims { TRIM_EVERY } else { MEMORY_CHECK_EVERY });
         }
         #[cfg(not(any(target_os = "android", target_os = "ios")))]
         if let Some(token) = self.pending_raise.lock().ok().and_then(|mut p| p.take()) {
@@ -763,6 +767,10 @@ impl ApplicationHandler for App {
         if let Some(at) = r.next_idle_sweep {
             push(at);
         }
+        // in the background it waits for the next wake instead of causing one
+        if let Some(at) = r.next_trim.filter(|_| cfg!(target_os = "windows") && !r.bg_trimmed && !r.unfocused_trimmed) {
+            push(at);
+        }
         match soonest {
             Some(at) => event_loop.set_control_flow(ControlFlow::WaitUntil(at)),
             None => event_loop.set_control_flow(ControlFlow::Wait),
@@ -845,7 +853,7 @@ impl Running {
             frame_stalled: false,
             post_frame_poll: None,
             next_idle_sweep: None,
-            next_trim: Some(Instant::now() + TRIM_EVERY),
+            next_trim: Some(Instant::now() + FIRST_TRIM),
             edge: None,
             chrome_pressed: None,
             close_requested: false,
@@ -1419,6 +1427,37 @@ fn os_trim_memory() {
     }
 }
 
+// the ram windows counts as this app's, what the task manager shows
+#[cfg(target_os = "windows")]
+fn memory_in_use() -> usize {
+    #[repr(C)]
+    #[derive(Default)]
+    struct Counters {
+        size: u32,
+        faults: u32,
+        peak_working_set: usize,
+        working_set: usize,
+        rest: [usize; 6],
+    }
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn GetCurrentProcess() -> *mut core::ffi::c_void;
+        fn K32GetProcessMemoryInfo(process: *mut core::ffi::c_void, counters: *mut Counters, size: u32) -> i32;
+    }
+    let size = std::mem::size_of::<Counters>() as u32;
+    let mut counters = Counters { size, ..Default::default() };
+    // a failed call leaves the zeros, which never reach the cap
+    unsafe {
+        K32GetProcessMemoryInfo(GetCurrentProcess(), &mut counters, size);
+    }
+    counters.working_set
+}
+
+#[cfg(not(target_os = "windows"))]
+fn memory_in_use() -> usize {
+    0
+}
+
 // wraps surface reconfiguration in an autorelease pool on apple platforms so resize drawables release immediately
 fn configure_surface(surface: &wgpu::Surface<'_>, device: &wgpu::Device, config: &wgpu::SurfaceConfiguration) {
     #[cfg(any(target_os = "macos", target_os = "ios"))]
@@ -1885,6 +1924,13 @@ fn headless(args: &[String], gpu_prefs: &gfx::GpuPrefs) -> Result<(), String> {
     }
     if let Some(page) = value("--wrapped").and_then(|v| v.parse().ok()) {
         shell.wrapped.open_at(page);
+        draw(&mut ui, &mut shell, time - 2.0);
+        // its covers are asked for by the first frame that shows them, once it has faded in
+        draw(&mut ui, &mut shell, time - 1.0);
+        while shell.waiting() && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(50));
+            draw(&mut ui, &mut shell, time - 1.0);
+        }
     }
     // --update-news <file> opens the update popup with those release notes
     if let Some(notes) = value("--update-news").and_then(|f| std::fs::read_to_string(f).ok()) {

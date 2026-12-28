@@ -3,7 +3,7 @@
 
 use serde_json::json;
 
-use super::settings::{card_group, row_divider, section_title, slider_row, toggle_row};
+use super::settings::{action_pill, card_group, row_divider, section_title, slider_row, toggle_row, toggle_row_note};
 use super::settings_prefs::build_lab;
 use super::Shell;
 use crate::audio::lab::{Lab, REVERB_PRESETS};
@@ -39,6 +39,7 @@ pub(super) fn render<'a>(shell: &mut Shell, ui: &mut Ui, dirty: &mut bool) -> El
     let speaker = lab.outputs.get(&device).copied().unwrap_or(guess);
     let body = col()
         .w_full()
+        .child(intro(ui, &mut lab))
         .child(extra::output(ui, &mut lab, &device, guess))
         .child(room_section(ui, &mut lab, speaker))
         .child(extra::speed(ui, &mut lab))
@@ -103,7 +104,70 @@ fn knob<'a>(ui: &mut Ui, me: &'static str, title: &'static str, value: &mut f32,
     if let Some(v) = moved {
         *value = v;
     }
-    el
+    let hint = hint(me);
+    el.child_if(!hint.is_empty(), || text(hint, font(11.5, TEXT_SECONDARY).lines(2)))
+}
+
+/// What a slider does, in words for someone who never touched one.
+fn hint(knob: &str) -> &'static str {
+    match knob {
+        "lab-obj-level" => "How loud this part of the song is.",
+        "lab-obj-height" => "Lifts the sound above you or brings it down.",
+        "lab-obj-width" => "How wide the sound opens around you.",
+        "lab-yaw" => "Which way you're looking in the room.",
+        "lab-ear" => "How high your ears are.",
+        "lab-size" => "A small room sounds close, a big one far away.",
+        "lab-amount" => "How much the walls bounce the sound back. At 0% there's no echo.",
+        "lab-level" => "Final volume of the 3D Stage. Lower it if it distorts.",
+        "lab-rev-mix" => "How much echo you add. Start here.",
+        "lab-rev-size" => "From a bathroom to a stadium.",
+        "lab-rev-damp" => "Makes the echo darker and softer, like a room with curtains.",
+        "lab-rev-pre" => "How long the echo takes to start. More keeps the voice clear.",
+        "lab-rev-low" => "Takes the bass out of the echo so it doesn't get muddy.",
+        "lab-rev-width" => "How far the echo opens to the sides.",
+        "lab-rev-wet" => "Volume of the echo alone.",
+        "lab-rev-dry" => "Volume of the original song.",
+        "lab-8d-speed" => "How fast the song goes round your head.",
+        "lab-8d-depth" => "How far it moves to each side.",
+        "lab-speed" => "How fast the song plays.",
+        "lab-pitch" => "Makes it higher or lower without changing the speed. 12 is a whole octave.",
+        "lab-feed-hz" => "Up to which frequency both ears share the sound. Higher blends more.",
+        "lab-feed-db" => "How soft the shared sound is. A lower number blends more.",
+        "lab-spk-angle" => "How far apart the pretend speakers are.",
+        "lab-spk-amount" => "How much you notice the effect.",
+        "lab-loud-boost" => "Extra volume.",
+        "lab-loud-comp" => "Brings quiet and loud parts closer together.",
+        "lab-curve-exp" => "With a higher number, low volumes get finer.",
+        "lab-curve-limit" => "The loudest the slider can go. Good for looking after your ears.",
+        _ => "",
+    }
+}
+
+/// A section's name with what it's for under it.
+pub(super) fn section_head<'a>(title: &'static str, about: &'static str) -> El<'a> {
+    col().w_full().child(section_title(title)).child(text(about, font(12.5, TEXT_SECONDARY).line_height(1.35)).margin(0.0, 0.0, 10.0, 4.0))
+}
+
+/// What the lab is, and the way back to how it came. It asks twice, and keeps saved mixes and what each output is.
+fn intro<'a>(ui: &mut Ui, lab: &mut Lab) -> El<'a> {
+    let me = id("lab-reset");
+    let now = ui.time();
+    let asked = *ui.memory::<Option<f32>>(me);
+    let sure = asked.is_some_and(|at| now - at < 4.0);
+    if ui.clicked(me) {
+        if sure {
+            *lab = lab.as_new();
+        }
+        *ui.memory::<Option<f32>>(me) = (!sure).then_some(now);
+    }
+    let label = if sure { "Press again to reset" } else { "Reset AudioLab" };
+    let about = "Play with how your music sounds. Nothing here changes your songs: if it sounds odd, reset it and it goes back to normal.";
+    col()
+        .w_full()
+        .gap(12.0)
+        .margin(0.0, 0.0, 12.0, 4.0)
+        .child(text(about, font(13.5, TEXT_SECONDARY).line_height(1.4)))
+        .child(row().child(action_pill(ui, me, label, sure, false)))
 }
 
 pub(super) fn percent(v: f32) -> String {
@@ -236,7 +300,7 @@ fn room_picture<'a>(ui: &mut Ui, lab: &mut Lab) -> (El<'a>, Pick) {
 }
 
 fn room_section<'a>(ui: &mut Ui, lab: &mut Lab, speaker: bool) -> El<'a> {
-    let (on_row, flipped) = toggle_row(ui, id("lab-room-on"), None, "3D Stage", lab.room.enabled);
+    let (on_row, flipped) = toggle_row_note(ui, id("lab-room-on"), None, "3D Stage", ("Puts the voice, the bass and the rest around you in a room. Drag the dots to move them.", TEXT_SECONDARY), lab.room.enabled);
     if flipped {
         lab.room.enabled = !lab.room.enabled;
     }
@@ -258,8 +322,8 @@ fn room_section<'a>(ui: &mut Ui, lab: &mut Lab, speaker: bool) -> El<'a> {
                 let shown = percent(o.width);
                 picked = picked.child(row_divider()).child(knob(ui, "lab-obj-width", "Spread", &mut o.width, 0.0, 1.0, shown));
             }
-            let (mute, flip_mute) = toggle_row(ui, id("lab-obj-mute"), None, "Mute", o.muted);
-            let (solo, flip_solo) = toggle_row(ui, id("lab-obj-solo"), None, "Solo", o.solo);
+            let (mute, flip_mute) = toggle_row_note(ui, id("lab-obj-mute"), None, "Mute", ("This part of the song isn't heard.", TEXT_SECONDARY), o.muted);
+            let (solo, flip_solo) = toggle_row_note(ui, id("lab-obj-solo"), None, "Solo", ("Only this part is heard.", TEXT_SECONDARY), o.solo);
             o.muted ^= flip_mute;
             o.solo ^= flip_solo;
             picked = picked.child(row_divider()).child(mute).child(solo);
@@ -299,7 +363,7 @@ fn room_section<'a>(ui: &mut Ui, lab: &mut Lab, speaker: bool) -> El<'a> {
     let level = knob(ui, "lab-level", "Output level", &mut lab.room.level_db, -12.0, 6.0, shown);
     let mut sounds = card_group().child(size).child(row_divider()).child(amount).child(row_divider()).child(level);
     if speaker {
-        let (keep, flip) = toggle_row(ui, id("lab-keep-3d"), None, "Keep 3D on speakers", lab.room.keep_3d);
+        let (keep, flip) = toggle_row_note(ui, id("lab-keep-3d"), None, "Keep 3D on speakers", ("The effect is made for headphones, on speakers it can sound odd.", TEXT_SECONDARY), lab.room.keep_3d);
         lab.room.keep_3d ^= flip;
         sounds = sounds.child(row_divider()).child(keep);
     }
@@ -371,7 +435,7 @@ fn reverb_section<'a>(ui: &mut Ui, lab: &mut Lab) -> El<'a> {
     group = group.child(row_divider()).child(knob(ui, "lab-rev-wet", "Wet", &mut r.wet, 0.0, 1.0, shown));
     let shown = percent(r.dry);
     group = group.child(row_divider()).child(knob(ui, "lab-rev-dry", "Dry", &mut r.dry, 0.0, 1.0, shown));
-    col().w_full().child(section_title("Reverb")).child(card_group().child(on_row)).child(presets).child(group)
+    col().w_full().child(section_head("Reverb", "Adds echo, as if the song played in a hall. Pick a place below and set how much with Mix.")).child(card_group().child(on_row)).child(presets).child(group)
 }
 
 /// The head with the song going round it.
@@ -404,7 +468,7 @@ fn eight_d_section<'a>(ui: &mut Ui, lab: &mut Lab, turn: f32, playing: bool) -> 
     let speed = knob(ui, "lab-8d-speed", "Speed", &mut e.speed_hz, 0.05, 0.5, shown);
     let shown = percent(e.depth);
     let depth = knob(ui, "lab-8d-depth", "Depth", &mut e.depth, 0.0, 1.0, shown);
-    col().w_full().child(section_title("8D")).child(card_group().child(on_row)).child(picture).child(card_group().child(speed).child(row_divider()).child(depth))
+    col().w_full().child(section_head("8D", "The song goes round your head. It only works with headphones.")).child(card_group().child(on_row)).child(picture).child(card_group().child(speed).child(row_divider()).child(depth))
 }
 
 #[path = "audiolab_extra.rs"]

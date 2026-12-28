@@ -3,7 +3,7 @@
 
 use std::sync::mpsc::{channel as mailbox, Receiver, TryRecvError};
 
-use super::audiolab::{chips, percent};
+use super::audiolab::{section_head, chips, percent};
 use super::settings::{card_group, row_divider, section_title, slider_row, toggle_row};
 use crate::audio::lab::{Lab, Mix};
 use crate::audio::mixer::{kind, kinds, peaks, Mixer, Script, FOCUS, MASTER, MAX_SLOTS};
@@ -67,7 +67,7 @@ fn meter<'a>(level: f32) -> El<'a> {
 pub(super) fn section<'a>(ui: &mut Ui, lab: &mut Lab, playing: bool) -> El<'a> {
     let (on_row, flipped) = toggle_row(ui, id("mix-on"), None, "Effects mixer", lab.mixer.enabled);
     lab.mixer.enabled ^= flipped;
-    let mut body = col().w_full().child(section_title("Mixer")).child(card_group().child(on_row));
+    let mut body = col().w_full().child(section_head("Mixer", "For the curious: chains of effects, like in a studio. Each channel has its own effects and can be sent to another one.")).child(card_group().child(on_row));
     if !lab.mixer.enabled {
         return body;
     }
