@@ -366,7 +366,7 @@ mod tests {
     fn every_hour_has_words_in_spanish() {
         for hour in 0..24 {
             let (kind, line) = kind_of_listener(hour);
-            assert!(crate::i18n::translations(kind).count() >= 1 && crate::i18n::translations(line).count() >= 1, "{kind}");
+            assert!(crate::i18n::translation(kind).is_some() && crate::i18n::translation(line).is_some(), "{kind}");
         }
     }
 }

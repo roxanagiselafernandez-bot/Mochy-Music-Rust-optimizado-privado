@@ -8,7 +8,7 @@ use crate::theme::{
 };
 use crate::transport::{play_glyph, skip_glyph};
 use crate::ui::{col, div, icon, id, row, text_raw, Curve, El, Id, Ui};
-use crate::widgets::{bounce, hover};
+use crate::widgets::{bounce, drag_line, hover};
 
 pub(super) fn draw(shell: &mut Shell, ui: &mut Ui, scene: &mut Scene, text_system: &mut TextSystem, rect: Rect, m: &Metrics) {
     let compact = m.compact || rect.w < 700.0;
@@ -117,19 +117,9 @@ pub(super) fn draw(shell: &mut Shell, ui: &mut Ui, scene: &mut Scene, text_syste
         .child(mode_button(ui, id("pill-repeat"), "repeat", 28.0, shell.repeat, false));
 
     let duration = shell.duration();
-    let position = shell.position();
+    let position = shell.shown_position();
     let progress = if duration > 0.0 { (position / duration) as f32 } else { 0.0 };
-    let seek = id("pill-seek");
-    let seek_lit = hover(ui, seek).max(if ui.dragging(seek) { 1.0 } else { 0.0 });
-    let thick = 3.0 + 2.0 * seek_lit;
-    let rail = div()
-        .absolute(Some((14.0 - thick) * 0.5), Some(0.0), None, Some(0.0))
-        .h(thick)
-        .radius(thick * 0.5)
-        .bg(Color::WHITE.with_alpha(0.14))
-        .clip()
-        .child(div().absolute(Some(0.0), None, Some(0.0), Some(0.0)).w_pct(progress.clamp(0.0, 1.0)).bg(Color::WHITE.with_alpha(0.92)));
-    let seek_bar = div().id(seek).grow(1.0).min_w(60.0).h(14.0).child(rail);
+    let seek_bar = drag_line(ui, id("pill-seek"), 14.0, 3.0, progress, (0.14, Color::WHITE.with_alpha(0.92))).grow(1.0).min_w(60.0);
 
     let time_pos = if has_song { clock(position) } else { "0:00".to_string() };
     let time_dur = if duration > 0.0 { clock(duration) } else { "0:00".to_string() };

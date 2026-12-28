@@ -22,6 +22,30 @@ pub fn hover(ui: &mut Ui, me: Id) -> f32 {
     ui.anim(sub(me, 2), if on { 1.0 } else { 0.0 }, HOVER, Curve::Ease)
 }
 
+// a line filled up to a point from 0 to 1, that thickens and shows its knob under the pointer and stays that way for the whole drag
+pub fn drag_line<'a>(ui: &mut Ui, me: Id, height: f32, thin: f32, at: f32, (rest, fill): (f32, Color)) -> El<'a> {
+    let held = ui.dragging(me);
+    let on = held || ui.hovered(me);
+    let lit = ui.anim(sub(me, 3), if on { 1.0 } else { 0.0 }, 0.16, Curve::Ease);
+    let grip = ui.anim(sub(me, 4), if held { 1.0 } else { 0.0 }, 0.16, Curve::Ease);
+    let at = ui.glide(sub(me, 5), at.clamp(0.0, 1.0), held);
+    let thick = thin + 2.0 * lit;
+    let knob = 11.0;
+    let line = div()
+        .absolute(Some((height - thick) * 0.5), Some(0.0), None, Some(0.0))
+        .h(thick)
+        .radius(thick * 0.5)
+        .bg(Color::WHITE.with_alpha(rest))
+        .clip()
+        .child(div().absolute(Some(0.0), None, Some(0.0), Some(0.0)).w_pct(at).bg(fill));
+    let dot = row()
+        .absolute(Some((height - knob) * 0.5), Some(0.0), None, Some(0.0))
+        .h(knob)
+        .child(div().w_pct(at).no_shrink())
+        .child(div().size(knob, knob).radius(knob * 0.5).no_shrink().offset(-knob * 0.5, 0.0).scale(0.6 + 0.4 * lit + 0.15 * grip).bg(Color::WHITE.with_alpha(lit)));
+    div().id(me).h(height).child(line).child(dot)
+}
+
 // a round icon button, dim at rest and white under the pointer with a faint disc behind it
 pub fn icon_button<'a>(ui: &mut Ui, me: Id, name: &'static str, glyph: (f32, f32), size: f32, rest: f32) -> El<'a> {
     let h = hover(ui, me);

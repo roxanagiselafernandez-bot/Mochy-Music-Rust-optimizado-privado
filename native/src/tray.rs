@@ -403,13 +403,12 @@ mod tests {
             wake,
             online,
         };
-        crate::i18n::set_choice("en");
         let label = |items: Vec<MenuItem<MochyTray>>| match items.into_iter().next() {
             Some(MenuItem::Standard(item)) => item.label,
             _ => panic!("expected first item to be standard menu item"),
         };
-        assert_eq!(label(tray.menu()), "Hide Mochy");
+        assert_eq!(label(tray.menu()), "Ocultar Mochy");
         tray.snapshot.window_visible = false;
-        assert_eq!(label(tray.menu()), "Show Mochy");
+        assert_eq!(label(tray.menu()), "Mostrar Mochy");
     }
 }

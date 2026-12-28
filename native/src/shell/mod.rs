@@ -27,7 +27,6 @@ mod player;
 mod player_square;
 mod queue;
 mod remote;
-pub(crate) mod hangul;
 pub(crate) mod romanize;
 mod settings;
 #[cfg(target_os = "windows")]
@@ -221,6 +220,7 @@ pub struct Shell {
     pub(crate) fp_controls_at: f32,
     // the full player's volume speaker and whether it's open into a slider
     volume: volume::VolumeUi,
+    scrubbed: Option<playback::Scrubbed>,
     // decoded covers waiting to upload to the gpu, dripped a few per frame so bursts never hitch
     pending_images: VecDeque<(String, Option<Pixels>)>,
     // shared settings, storage stats and mochy link state
@@ -407,6 +407,7 @@ impl Shell {
             fp_last_pointer: None,
             fp_controls_at: 0.0,
             volume: volume::VolumeUi::default(),
+            scrubbed: None,
             pending_images: VecDeque::new(),
             settings: AppSettings::default(),
             storage: StorageStats::default(),
@@ -480,8 +481,6 @@ impl Shell {
     }
 
     pub(crate) fn apply_settings(&mut self) {
-        crate::i18n::set_choice(settings_prefs::language(&self.settings));
-        romanize::HANGUL.store(settings_prefs::hangul_readings(&self.settings), std::sync::atomic::Ordering::Relaxed);
         self.player.set_eq(settings_prefs::build_eq_settings(&self.settings));
         self.player.set_lab(settings_prefs::build_lab(&self.settings));
         let (on, only_voices, level) = settings_prefs::calls(&self.settings);
@@ -980,7 +979,7 @@ impl Shell {
         self.images.has_ready() || !self.retired_images.is_empty()
     }
 
-    // sweeps expired cover textures, retired video textures and the idle japanese dictionary
+    // sweeps expired cover textures and retired video textures
     pub fn sweep_idle(&mut self, renderer: &mut Renderer) -> bool {
         let mut freed = false;
         for id in self.retired_images.drain(..) {
@@ -988,7 +987,6 @@ impl Shell {
             freed = true;
         }
         freed |= self.images.sweep(renderer);
-        freed |= romanize::sweep_idle();
         freed
     }
 
@@ -1001,7 +999,7 @@ impl Shell {
         }
     }
 
-    // frees cover textures, video buffers and the japanese dictionary when hidden so background ram stays tiny
+    // frees cover textures and video buffers when hidden so background ram stays tiny
     pub fn enter_background(&mut self, renderer: &mut Renderer) {
         self.hidden = true;
         self.restricted = true;
@@ -1009,15 +1007,13 @@ impl Shell {
         self.pending_images.clear();
         self.pending_images.shrink_to_fit();
         self.images.trim_background(renderer);
-        romanize::unload_dictionary();
     }
 
-    // trims video decoders, offscreen covers and the dictionary while unfocused so the app stays light behind other windows
+    // trims video decoders and offscreen covers while unfocused so the app stays light behind other windows
     pub fn trim_unfocused(&mut self, renderer: &mut Renderer) {
         self.restricted = true;
         self.release_video_gpu(renderer);
         self.images.trim_offscreen(renderer, Duration::from_secs(5));
-        romanize::unload_dictionary();
     }
 
     fn pause_decoders(&self) {
@@ -1499,9 +1495,18 @@ impl Shell {
         self.close_route();
         self.close_artist();
         self.tab = Tab::Search;
+        self.search.within(None);
         self.search.query = query.to_string();
         self.search.loading = true;
         self.backend.search(query, None, self.settings.hide_explicit);
+    }
+
+    // the search page over one artist's songs, ready to type in
+    pub(super) fn search_artist(&mut self, name: String) {
+        self.close_artist();
+        self.tab = Tab::Search;
+        self.search.within(Some(name));
+        self.focus_search = true;
     }
 
     // the stats page, its numbers asked for fresh every time it's opened
@@ -1694,12 +1699,7 @@ impl Shell {
         if ui.clicked(id("fp-repeat")) {
             self.toggle_repeat();
         }
-        if ui.clicked(id("fp-seek")) {
-            if let (Some(r), Some((x, _))) = (ui.rect(id("fp-seek")), ui.input.pointer) {
-                let at = ((x - r.x) / r.w.max(1.0)).clamp(0.0, 1.0) as f64;
-                self.seek(at * self.duration());
-            }
-        }
+        self.scrub(ui, id("fp-seek"));
         if ui.clicked(id("fp-queue")) {
             self.queue_open = !self.queue_open;
             self.lab_open = false;
@@ -1748,13 +1748,7 @@ impl Shell {
         if ui.clicked(id("pill-next")) {
             self.next();
         }
-        // the progress line along the pill's foot, a click there jumps to that point in the song
-        if ui.clicked(id("pill-seek")) {
-            if let (Some(r), Some((x, _))) = (ui.rect(id("pill-seek")), ui.input.pointer) {
-                let at = ((x - r.x) / r.w.max(1.0)).clamp(0.0, 1.0) as f64;
-                self.seek(at * self.duration());
-            }
-        }
+        self.scrub(ui, id("pill-seek"));
         if let Some(i) = (0..self.queue.len()).find(|i| ui.clicked(id_at("queue-row", *i))) {
             self.play_queued(i);
         }
@@ -1953,7 +1947,7 @@ impl Shell {
             (action, covers.take())
         };
         let songs = view.songs();
-        let reload = view.id.clone();
+        let (reload, name) = (view.id.clone(), view.name.clone());
         if closing {
             self.closing_artist = Some(view);
             return;
@@ -1982,6 +1976,7 @@ impl Shell {
                 Some(first) => self.pick(first),
                 None => self.toast("There aren't any songs to start a radio from yet.".into()),
             },
+            ArtistAction::Search => self.search_artist(name),
             ArtistAction::Open(item) => {
                 if let Some(opened) = crate::pages::opens(&item) {
                     self.open(opened, clicked_rect);
@@ -1993,7 +1988,7 @@ impl Shell {
 
     // a search made it to a result, so the words are worth keeping in the history
     fn remember_search(&mut self) {
-        let q = self.search.query.trim().to_string();
+        let q = self.search.asked();
         if q.is_empty() || mochy_core::youtube::search::parse_youtube_url(&q).is_some() {
             return;
         }

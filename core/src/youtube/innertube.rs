@@ -413,9 +413,10 @@ impl InnerTube {
         }
 
         // fetch the summary and official studio songs together so songs carry full albums, durations and play counts
-        let (summary_res, songs_res) = tokio::join!(
+        let (summary_res, songs_res, uploads) = tokio::join!(
             self.post("search", &YouTubeClient::WEB_REMIX, json!({ "query": query }), &[]),
             self.search_filtered_candidates(query, "EgWKAQIIAWoKEAkQBRAKEAMQBA=="),
+            self.search_youtube(query),
         );
         let response = summary_res?;
         let contents = response
@@ -484,11 +485,13 @@ impl InnerTube {
 
         // merge top filtered official studio songs to enrich album, duration and play counts without losing summary order
         if let Ok((song_cands, _)) = songs_res {
-            for (i, mut sc) in song_cands.into_iter().take(12).enumerate() {
+            for (i, mut sc) in song_cands.into_iter().enumerate() {
                 sc.order = order + i;
                 candidates.push(sc);
             }
         }
+        // songs that never came out officially are only on youtube itself, and without them the search still works
+        candidates.extend(uploads.unwrap_or_default().into_iter().map(|c| Candidate { order: order + c.order, ..c }));
 
         let effective_query = corrected_query.as_deref().unwrap_or(query);
         let deduped = search::dedup_candidates(candidates);
@@ -521,6 +524,7 @@ impl InnerTube {
 
         // rank studio songs by relevance and play count so official tracks sit ahead of covers and remixes
         search::rank_songs(&mut songs, query);
+        search::rank_songs(&mut videos, query);
         // keep artists with real audiences ahead of tiny homonym channels
         artists.sort_by(|a, b| {
             let a_real = a.popularity >= 1_000 || a.order <= 4;
@@ -576,6 +580,42 @@ impl InnerTube {
             }
         }
         Ok((out, shelf.continuation()))
+    }
+
+    // the videos all of youtube has for these words, long enough to be a song and short enough not to be an album
+    async fn search_youtube(&self, query: &str) -> Result<Vec<Candidate>, String> {
+        let response = self.post("search", &YouTubeClient::WEB_YOUTUBE, json!({ "query": query, "params": "EgIQAQ==" }), &[]).await?;
+        let sections = response
+            .get("contents")
+            .get("twoColumnSearchResultsRenderer")
+            .get("primaryContents")
+            .get("sectionListRenderer")
+            .get("contents");
+        let videos = sections.children("itemSectionRenderer").into_iter().flat_map(|s| s.get("contents").children("videoRenderer"));
+        Ok(videos.filter_map(renderers::youtube_video).enumerate().map(|(order, (song, popularity))| Candidate { item: YTItem::Song(song), order, from_card: false, popularity }).collect())
+    }
+
+    // every song for these words: the official ones, and the ones only fans uploaded
+    pub async fn search_songs(&self, query: &str) -> Result<SearchResult, String> {
+        self.ensure_visitor_data().await;
+        if search::parse_youtube_url(query).is_some() {
+            return self.search(query, "songs").await;
+        }
+        let (songs, videos, youtube) = tokio::join!(
+            self.search_filtered_candidates(query, "EgWKAQIIAWoKEAkQBRAKEAMQBA=="),
+            self.search_filtered_candidates(query, "EgWKAQIQAWoKEAkQChAFEAMQBA=="),
+            self.search_youtube(query),
+        );
+        let (mut official, continuation) = songs?;
+        // the official uploads youtube music's own song search left out count as official too
+        let (more, uploads): (Vec<_>, Vec<_>) = youtube
+            .unwrap_or_default()
+            .into_iter()
+            .chain(videos.map(|v| v.0).unwrap_or_default())
+            .partition(|c| matches!(&c.item, YTItem::Song(s) if !s.is_video()));
+        official.extend(more);
+        let items = search::merge_songs(official, uploads, query).into_iter().map(|c| c.item).collect();
+        Ok(SearchResult { items, continuation })
     }
 
     pub async fn search(&self, query: &str, filter: &str) -> Result<SearchResult, String> {

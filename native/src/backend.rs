@@ -610,8 +610,7 @@ impl Backend {
                                         }
                                     };
                                     if let Some(ref mut found) = best {
-                                        let hangul = crate::shell::romanize::HANGUL.load(std::sync::atomic::Ordering::Relaxed);
-                                        crate::shell::romanize::populate_romanisation(found, hangul, crate::i18n::korean()).await;
+                                        crate::shell::romanize::populate_romanisation(found);
                                     }
                                     Some(Reply::Lyrics { song_id, lyrics: best, picked })
                                 }
@@ -1137,7 +1136,7 @@ impl Backend {
                                                 continuation: None,
                                             }
                                         }),
-                                        Some(f) => innertube.search(&query, f).await.map(|r| SearchOutcome {
+                                        Some(f) => if f == "songs" { innertube.search_songs(&query).await } else { innertube.search(&query, f).await }.map(|r| SearchOutcome {
                                             items: strip_explicit(r.items, hide_explicit),
                                             continuation: r.continuation,
                                             ..SearchOutcome::default()

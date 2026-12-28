@@ -1,13 +1,7 @@
-// lyric readings, all offline, japanese with the phone's ipadic dictionary and chinese as pinyin both as ruby under each word, hangul and cyrillic spelled out as a line underneath
+// lyric readings, all offline, chinese as pinyin under each character and hangul, kana and cyrillic spelled out as a line underneath
+// kanji need a 50 mb dictionary to be read, so a line that has any is left as it is
 
-use lindera::dictionary::load_dictionary;
-use lindera::mode::Mode;
-use lindera::segmenter::Segmenter;
 use mochy_core::lyrics::models::{Lyrics, Ruby};
-use std::borrow::Cow;
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Script {
@@ -48,10 +42,6 @@ pub fn detect_script(lines: &[String]) -> Script {
     }
 }
 
-fn is_kana(c: char) -> bool {
-    matches!(c as u32, 0x3040..=0x30FF | 0x31F0..=0x31FF)
-}
-
 fn is_han(c: char) -> bool {
     matches!(c as u32, 0x4E00..=0x9FFF | 0x3400..=0x4DBF | 0xF900..=0xFAFF)
 }
@@ -60,7 +50,7 @@ fn is_han(c: char) -> bool {
 pub fn romanize_offline(text: &str, script: Script) -> Option<String> {
     let out = match script {
         Script::Korean => romanize_hangul(text),
-        Script::Japanese => romanize_kana(text),
+        Script::Japanese if !text.chars().any(is_han) => romanize_kana(text),
         Script::Cyrillic => romanize_cyrillic(text),
         _ => return None,
     };
@@ -72,87 +62,33 @@ pub fn romanize_offline(text: &str, script: Script) -> Option<String> {
     }
 }
 
-// japanese and chinese readings in hangul, set by the shell from its settings so a lyrics load never reads a setting that hasn't reached the disk yet
-pub static HANGUL: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-
-// every line's reading offline the way the phone gives them (LyricsReadings.kt), japanese and chinese as ruby under each word and other scripts as a line underneath
-// hangul: japanese and chinese readings written in hangul (how they sound) instead of romaji and pinyin
-// korean_app: the app speaks korean, so korean lyrics get no romanised line
-pub async fn populate_romanisation(lyrics: &mut Lyrics, hangul: bool, korean_app: bool) {
+// every line's reading, a provider's own romanisation (ttml x-roman) is kept and the rest are worked out here
+pub fn populate_romanisation(lyrics: &mut Lyrics) {
     let texts: Vec<String> = lyrics.lines.iter().map(|l| l.text.clone()).collect();
     let script = detect_script(&texts);
-    match script {
-        Script::Latin => {}
-        Script::Japanese | Script::Chinese => {
-            // the dictionary is big and the lookups are cpu work, so they stay off the async workers
-            let rubies = tokio::task::spawn_blocking(move || texts.iter().map(|t| ruby_with(t, script, hangul)).collect::<Vec<_>>()).await.unwrap_or_default();
-            for (line, mut ruby) in lyrics.lines.iter_mut().zip(rubies) {
-                if ruby.is_empty() {
-                    continue;
-                }
-                if hangul {
-                    ruby = fold_codas(ruby);
-                    for token in ruby.iter_mut() {
-                        token.text = if script == Script::Japanese { super::hangul::from_romaji(&token.text) } else { super::hangul::from_pinyin(&token.text) };
-                    }
-                }
+    for line in lyrics.lines.iter_mut() {
+        if script == Script::Chinese {
+            let ruby = pinyin_ruby(&line.text);
+            if !ruby.is_empty() {
                 line.sub_line = Some(reading_line(&line.text, &ruby));
                 line.ruby = ruby;
             }
-        }
-        // someone using the app in korean reads hangul already, a romanised line under it is only clutter
-        Script::Korean if korean_app => {
-            for line in lyrics.lines.iter_mut() {
-                line.sub_line = None;
-            }
-        }
-        _ => {
-            // a provider's own romanisation (ttml x-roman) is kept, the rest are worked out here
-            for line in lyrics.lines.iter_mut().filter(|l| l.sub_line.as_deref().is_none_or(|s| s.trim().is_empty())) {
-                line.sub_line = romanize_offline(&line.text, script);
-            }
+        } else if line.sub_line.as_deref().is_none_or(|s| s.trim().is_empty()) {
+            line.sub_line = romanize_offline(&line.text, script);
         }
     }
 }
 
-// the dictionary splits たんだ into た|ん|だ, so a reading with no vowel (ん as n, a small っ) joins the word right before it and becomes its final consonant instead of a lone 응
-fn fold_codas(ruby: Vec<Ruby>) -> Vec<Ruby> {
-    let mut out: Vec<Ruby> = Vec::with_capacity(ruby.len());
-    for token in ruby {
-        let vowelless = !token.text.chars().any(|c| matches!(c, 'a' | 'i' | 'u' | 'e' | 'o'));
-        match out.last_mut() {
-            Some(prev) if vowelless && prev.end == token.start => {
-                prev.text.push_str(&token.text);
-                prev.end = token.end;
-            }
-            _ => out.push(token),
-        }
-    }
-    out
-}
-
-// one line's readings, japanese words from the ipadic dictionary and chinese characters as pinyin
-pub fn ruby_for(text: &str, script: Script) -> Vec<Ruby> {
-    ruby_with(text, script, false)
-}
-
-// spoken: japanese as it's said rather than spelled (the particle は as wa, long vowels as a dash), for the hangul readings
-pub fn ruby_with(text: &str, script: Script, spoken: bool) -> Vec<Ruby> {
-    match script {
-        Script::Japanese => japanese_ruby(text, spoken),
-        Script::Chinese => {
-            use pinyin::ToPinyin;
-            text.char_indices()
-                .filter(|(_, c)| is_han(*c))
-                .filter_map(|(at, c)| c.to_pinyin().map(|p| Ruby { start: at, end: at + c.len_utf8(), text: p.plain().to_string() }))
-                .collect()
-        }
-        _ => Vec::new(),
-    }
+fn pinyin_ruby(text: &str) -> Vec<Ruby> {
+    use pinyin::ToPinyin;
+    text.char_indices()
+        .filter(|(_, c)| is_han(*c))
+        .filter_map(|(at, c)| c.to_pinyin().map(|p| Ruby { start: at, end: at + c.len_utf8(), text: p.plain().to_string() }))
+        .collect()
 }
 
 // the line read out, each word with a reading swapped for it and anything else (latin words) kept as it is
-pub fn reading_line(text: &str, ruby: &[Ruby]) -> String {
+fn reading_line(text: &str, ruby: &[Ruby]) -> String {
     let mut out = String::new();
     let mut at = 0;
     for token in ruby {
@@ -169,154 +105,6 @@ pub fn reading_line(text: &str, ruby: &[Ruby]) -> String {
         out.push_str(&text[at..]);
     }
     out.split_whitespace().collect::<Vec<_>>().join(" ")
-}
-
-// the ipadic dictionary (~35-50mb) is kept only while recently used so idle sessions and background windows release its memory
-const DICT_IDLE_TTL: Duration = Duration::from_secs(30);
-static SEGMENTER: Mutex<Option<(Arc<Segmenter>, Instant)>> = Mutex::new(None);
-static SEGMENTER_FAILED: AtomicBool = AtomicBool::new(false);
-
-fn segmenter() -> Option<Arc<Segmenter>> {
-    if SEGMENTER_FAILED.load(Ordering::Relaxed) {
-        return None;
-    }
-    let now = Instant::now();
-    let mut slot = SEGMENTER.lock().ok()?;
-    if let Some((seg, last_used)) = slot.as_mut() {
-        *last_used = now;
-        return Some(seg.clone());
-    }
-    match load_dictionary("embedded://ipadic").ok().map(|d| Arc::new(Segmenter::new(Mode::Normal, d, None))) {
-        Some(seg) => {
-            *slot = Some((seg.clone(), now));
-            Some(seg)
-        }
-        None => {
-            SEGMENTER_FAILED.store(true, Ordering::Relaxed);
-            None
-        }
-    }
-}
-
-pub fn is_loaded() -> bool {
-    SEGMENTER.lock().map(|s| s.is_some()).unwrap_or(false)
-}
-
-// unloads the japanese dictionary if it has been idle for a while, returning true when freed
-pub fn sweep_idle() -> bool {
-    let Ok(mut slot) = SEGMENTER.lock() else { return false };
-    let expired = slot.as_ref().is_some_and(|(_, last_used)| last_used.elapsed() >= DICT_IDLE_TTL);
-    if expired {
-        *slot = None;
-        return true;
-    }
-    false
-}
-
-// frees the japanese dictionary while the app sits in the background and reloads it lazily next time
-pub fn unload_dictionary() {
-    if let Ok(mut slot) = SEGMENTER.lock() {
-        *slot = None;
-    }
-}
-
-// a word's katakana reading from the dictionary, an unknown kana word reads as written and an unknown kanji word is read a character at a time
-fn reading_of(seg: &Segmenter, surface: &str, reading: Option<&str>) -> Option<String> {
-    if let Some(r) = reading.filter(|r| !r.is_empty() && *r != "*") {
-        return Some(r.to_string());
-    }
-    if !surface.chars().any(is_han) {
-        return surface.chars().any(is_kana).then(|| surface.to_string());
-    }
-    let mut out = String::new();
-    for c in surface.chars() {
-        let alone = if is_han(c) {
-            let one = c.to_string();
-            seg.segment(Cow::Owned(one)).ok().and_then(|mut t| t.first_mut().and_then(|t| t.get_detail(7).filter(|r| *r != "*").map(str::to_string)))
-        } else {
-            None
-        };
-        match alone {
-            Some(r) => out.push_str(&r),
-            None => out.push(c),
-        }
-    }
-    Some(out)
-}
-
-// the line as the dictionary should see it, with look-alike characters swapped for real kanji and the spaces between timed words taken out, each character remembering where it came from
-fn readable(text: &str) -> (String, Vec<(usize, usize, usize)>) {
-    use unicode_normalization::UnicodeNormalization;
-    let chars: Vec<(usize, char)> = text.char_indices().collect();
-    let japanese = |c: char| is_kana(c) || is_han(c) || matches!(c as u32, 0x2E80..=0x2FDF);
-    let mut clean = String::with_capacity(text.len());
-    // for each piece of the clean text, where it starts in it and the original bytes it came from
-    let mut origin = Vec::with_capacity(chars.len());
-    for (i, &(at, c)) in chars.iter().enumerate() {
-        if c.is_whitespace() {
-            let before = chars[..i].iter().rev().find(|(_, x)| !x.is_whitespace()).map(|(_, x)| *x);
-            let after = chars[i + 1..].iter().find(|(_, x)| !x.is_whitespace()).map(|(_, x)| *x);
-            if before.is_some_and(japanese) && after.is_some_and(japanese) {
-                continue;
-            }
-        }
-        origin.push((clean.len(), at, at + c.len_utf8()));
-        clean.extend(std::iter::once(c).nfkc());
-    }
-    (clean, origin)
-}
-
-fn japanese_ruby(text: &str, spoken: bool) -> Vec<Ruby> {
-    let Some(seg) = segmenter() else { return Vec::new() };
-    let (clean, origin) = readable(text);
-    // the original bytes a stretch of the clean text came from
-    let back = |start: usize, end: usize| -> Option<(usize, usize)> {
-        let first = origin.iter().rev().find(|(c, _, _)| *c <= start)?;
-        let last = origin.iter().rev().find(|(c, _, _)| *c < end)?;
-        Some((first.1, last.2))
-    };
-    let Ok(mut tokens) = seg.segment(Cow::Borrowed(clean.as_str())) else { return Vec::new() };
-    // readings first, so a small tsu ending one word can double the first sound of the next
-    let readings: Vec<Option<String>> = tokens
-        .iter_mut()
-        .map(|t| {
-            let surface = t.surface.to_string();
-            let said = if spoken { t.get_detail(8).filter(|p| !p.is_empty() && *p != "*").map(str::to_string) } else { None };
-            let reading = said.or_else(|| t.get_detail(7).map(str::to_string));
-            reading_of(&seg, &surface, reading.as_deref()).map(|r| if spoken { r.replace('ー', "-") } else { r })
-        })
-        .collect();
-    tokens
-        .iter()
-        .enumerate()
-        .filter_map(|(i, t)| {
-            let surface = clean.get(t.byte_start..t.byte_end)?;
-            // latin words in japanese lyrics are readable already
-            if !surface.chars().any(|c| is_kana(c) || is_han(c)) {
-                return None;
-            }
-            let reading = readings[i].as_deref()?;
-            let next = readings.get(i + 1).and_then(|r| r.as_deref());
-            let roman = kana_romaji(reading, next);
-            let (start, end) = back(t.byte_start, t.byte_end)?;
-            (!roman.trim().is_empty() && roman.is_ascii()).then(|| Ruby { start, end, text: roman })
-        })
-        .collect()
-}
-
-// a word's reading in romaji, a small tsu at its end doubles the next word's first consonant so わかっ+て reads wakat+te
-fn kana_romaji(reading: &str, next: Option<&str>) -> String {
-    let trimmed = reading.trim_end_matches(['ッ', 'っ']);
-    let mut roman = romanize_kana(trimmed);
-    if trimmed.len() < reading.len() {
-        let after = next.map(romanize_kana).unwrap_or_default();
-        match after.chars().next() {
-            Some(c) if after.starts_with("ch") => roman.push(if c == 'c' { 't' } else { c }),
-            Some(c) if c.is_ascii_alphabetic() && !"aiueon".contains(c) => roman.push(c),
-            _ => {}
-        }
-    }
-    roman.to_lowercase()
 }
 
 // revised romanization of korean via unicode hangul syllable decomposition
@@ -491,34 +279,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn korean_lyrics_skip_romanisation_in_a_korean_app() {
-        use mochy_core::lyrics::models::{LyricLine, LyricsProvider, LyricsSync};
-        let lyrics = || {
-            let lines = ["사랑해 너를", "보고 싶어 오늘도", "너만 생각해"]
-                .iter()
-                .enumerate()
-                .map(|(i, t)| LyricLine::new(i, i as f64, t.to_string(), Vec::new(), None, None, None, None))
-                .collect();
-            Lyrics::new(lines, LyricsSync::Line, LyricsProvider::BetterLyrics)
-        };
-        let mut ko = lyrics();
-        pollster::block_on(populate_romanisation(&mut ko, true, true));
-        assert!(ko.lines.iter().all(|l| l.sub_line.is_none()));
-        let mut en = lyrics();
-        pollster::block_on(populate_romanisation(&mut en, true, false));
-        assert_eq!(en.lines[0].sub_line.as_deref(), Some("saranghae neoreul"));
-    }
-
-    #[test]
-    fn lone_n_joins_the_syllable_before() {
-        let r = |start, end, text: &str| Ruby { start, end, text: text.into() };
-        let folded = fold_codas(vec![r(0, 3, "ta"), r(3, 6, "n"), r(6, 9, "da")]);
-        let read: Vec<String> = folded.iter().map(|t| super::super::hangul::from_romaji(&t.text)).collect();
-        assert_eq!(read, ["탄", "다"]);
-        assert_eq!((folded[0].start, folded[0].end), (0, 6));
-    }
-
-    #[test]
     fn romanizes_hangul_and_kana_cleanly() {
         assert_eq!(romanize_offline("사랑해", Script::Korean).as_deref(), Some("saranghae"));
         assert_eq!(romanize_offline("ダーリン もう", Script::Japanese).as_deref(), Some("daarin mou"));
@@ -526,38 +286,15 @@ mod tests {
     }
 
     #[test]
-    fn kanji_get_their_readings_word_by_word() {
-        let line = "君はほんとにわかってないよ";
-        let ruby = ruby_for(line, Script::Japanese);
-        assert!(!ruby.is_empty());
-        // 君 is read, not left as it is
-        assert_eq!(&line[ruby[0].start..ruby[0].end], "君");
-        assert_eq!(ruby[0].text, "kimi");
-        let read = reading_line(line, &ruby);
-        assert!(read.is_ascii(), "every character got a reading: {read}");
-        assert!(read.contains("wakat"), "a small tsu doubles the next sound: {read}");
-    }
-
-    #[test]
-    fn spaced_words_and_look_alike_kanji_still_read() {
-        // the spaces between timed words and the radical look-alikes some providers send
-        let line = "沈 む ように";
-        let ruby = ruby_for(line, Script::Japanese);
-        assert_eq!(&line[ruby[0].start..ruby[0].end], "沈 む");
-        assert_eq!(ruby[0].text, "shizumu");
-        // the look-alikes are read like the kanji they stand for, on the characters as they're drawn
-        let pair = "⼆⼈ だけの";
-        let ruby = ruby_for(pair, Script::Japanese);
-        assert_eq!(&pair[ruby[0].start..ruby[0].end], "⼆");
-        assert!(reading_line(pair, &ruby).is_ascii());
-        let all = "全 てが";
-        assert!(reading_line(all, &ruby_for(all, Script::Japanese)).starts_with("subete"));
-    }
-
-    #[test]
     fn chinese_gets_pinyin_per_character() {
-        let ruby = ruby_for("我爱你", Script::Chinese);
+        let ruby = pinyin_ruby("我爱你");
         assert_eq!(ruby.iter().map(|r| r.text.as_str()).collect::<Vec<_>>(), ["wo", "ai", "ni"]);
+        assert_eq!(reading_line("我爱你", &ruby), "wo ai ni");
+    }
+
+    #[test]
+    fn a_line_with_kanji_is_not_half_read() {
+        assert_eq!(romanize_offline("君はほんとに", Script::Japanese), None);
     }
 
     #[test]

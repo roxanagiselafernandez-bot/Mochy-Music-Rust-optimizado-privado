@@ -180,6 +180,29 @@ pub fn parsed_duration(s: &str) -> Option<i64> {
     Some(parts.into_iter().flatten().fold(0, |acc, v| acc * 60 + v))
 }
 
+// a video from youtube's own search with its views, none when it's a live stream or can't be one song by its length
+pub fn youtube_video(r: &Json) -> Option<(SongItem, u64)> {
+    let duration = r.get("lengthText").text().as_deref().and_then(parsed_duration).filter(|d| (30..=900).contains(d))?;
+    let owner = r.get("ownerText").runs().into_iter().next()?;
+    // a "topic" channel is youtube's own copy of an artist's official releases
+    let (name, kind) = match owner.text.strip_suffix(" - Topic") {
+        Some(artist) => (artist.to_string(), "MUSIC_VIDEO_TYPE_ATV"),
+        None => (owner.text.clone(), "MUSIC_VIDEO_TYPE_UGC"),
+    };
+    let song = SongItem {
+        id: r.get("videoId").string()?,
+        title: r.get("title").text()?,
+        artists: vec![ArtistRef { name, id: owner.browse_id() }],
+        album: None,
+        duration: Some(duration),
+        thumbnail: r.thumbnail_url().unwrap_or_default(),
+        explicit: false,
+        music_video_type: Some(kind.to_string()),
+        source: None,
+    };
+    Some((song, r.get("viewCountText").text().as_deref().and_then(parse_popularity).unwrap_or(0)))
+}
+
 pub fn is_artist_page(pt: &str) -> bool {
     matches!(
         pt,
@@ -647,4 +670,25 @@ pub fn section(content: &Json) -> Option<FeedSection> {
         });
     }
     None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn video(owner: &str, length: &str) -> Json {
+        Json::from_str(&format!(
+            r#"{{"videoId":"abcdefghijk","title":{{"runs":[{{"text":"nineteen forever"}}]}},"ownerText":{{"runs":[{{"text":"{owner}"}}]}},"lengthText":{{"simpleText":"{length}"}},"viewCountText":{{"simpleText":"60,123 views"}}}}"#
+        ))
+        .unwrap()
+    }
+
+    #[test]
+    fn youtube_videos_become_songs() {
+        let (official, views) = youtube_video(&video("wifiskeleton - Topic", "2:03")).unwrap();
+        assert_eq!((official.artist_names().as_str(), official.duration, official.is_video(), views), ("wifiskeleton", Some(123), false, 60_123));
+        assert!(youtube_video(&video("Gr0nk", "1:14")).unwrap().0.is_video());
+        // an hour long mix and a clip of a few seconds aren't songs
+        assert!(youtube_video(&video("Gr0nk", "1:02:00")).is_none() && youtube_video(&video("Gr0nk", "0:08")).is_none());
+    }
 }

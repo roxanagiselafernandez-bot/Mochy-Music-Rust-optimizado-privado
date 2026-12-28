@@ -258,7 +258,7 @@ fn lyrics_view(shell: &mut Shell, ui: &mut Ui, scene: &mut Scene, text_system: &
 
 // the seek bar with the times under it, then shuffle, back, play, skip and repeat
 fn controls<'a>(shell: &mut Shell, ui: &mut Ui) -> El<'a> {
-    let (position, duration) = (shell.position(), shell.duration());
+    let (position, duration) = (shell.shown_position(), shell.duration());
     let progress = if duration > 0.0 { (position / duration) as f32 } else { 0.0 };
     // the bar is five points, and the box around it is taller so a thumb finds it easily
     let line = div().id(id("fp-seek")).h(22.0).w_full().child(

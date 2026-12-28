@@ -724,8 +724,7 @@ impl ApplicationHandler for App {
         let needs_sweep = r.renderer.has_idle_pool()
             || r.text.has_cached_layouts()
             || r.text.has_loaded_fonts()
-            || r.shell.has_cached_images()
-            || shell::romanize::is_loaded();
+            || r.shell.has_cached_images();
         if needs_sweep {
             r.next_idle_sweep.get_or_insert(now + IDLE_SWEEP_INTERVAL);
         } else {
@@ -1867,6 +1866,9 @@ fn headless(args: &[String], gpu_prefs: &gfx::GpuPrefs) -> Result<(), String> {
         } else {
             eprintln!("this time youtube's home has no albums or playlists on it to open");
         }
+    }
+    if let Some(name) = value("--search-artist") {
+        shell.search_artist(name.clone());
     }
     if let Some(q) = value("--search") {
         shell.snapshot_search(q);

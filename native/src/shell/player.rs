@@ -10,7 +10,7 @@ use crate::theme::{bold, font, ACCENT, ACCENT_INK, BORDER_GLASS, GLASS_BLUR, GLA
 use crate::transport::{play_glyph, skip_glyph};
 use crate::ui::{col, div, icon, id, row, sub, text, Curve, El, Id, Ui};
 use crate::video::VideoEdgeColors;
-use crate::widgets::{bounce, hover};
+use crate::widgets::{bounce, drag_line, hover};
 use std::f32::consts::PI;
 
 // edge colors drift calmly over this duration and ignore tiny frame to frame changes like the phone's video mode
@@ -543,7 +543,7 @@ fn info_block<'a>(shell: &mut Shell, ui: &mut Ui, cw: f32, h: f32, controls_vis:
     };
     let pad_x = (cw * 0.11).clamp(36.0, 96.0);
     let title_size = (cw * 0.042).clamp(22.0, 34.0);
-    let (position, duration) = (shell.position(), shell.duration());
+    let (position, duration) = (shell.shown_position(), shell.duration());
     let progress = if duration > 0.0 { (position / duration) as f32 } else { 0.0 };
 
     let line = seek_line(ui, progress);
@@ -590,16 +590,7 @@ fn info_block<'a>(shell: &mut Shell, ui: &mut Ui, cw: f32, h: f32, controls_vis:
 // the seek line, thicker under the pointer and clicked anywhere along it to jump there
 pub(super) fn seek_line<'a>(ui: &mut Ui, progress: f32) -> El<'a> {
     let seek = id("fp-seek");
-    let thick = 4.0 + 2.0 * hover(ui, seek);
-    div().id(seek).h(16.0).w_full().child(
-        div()
-            .absolute(None, Some(0.0), Some(6.0), Some(0.0))
-            .h(thick)
-            .radius(thick * 0.5)
-            .bg(Color::WHITE.with_alpha(0.28))
-            .clip()
-            .child(div().absolute(Some(0.0), None, Some(0.0), Some(0.0)).w_pct(progress.clamp(0.0, 1.0)).bg(Color::WHITE)),
-    )
+    drag_line(ui, seek, 16.0, 4.0, progress, (0.28, Color::WHITE)).w_full()
 }
 
 // how far in the song is and how long it runs, at either end of the seek line

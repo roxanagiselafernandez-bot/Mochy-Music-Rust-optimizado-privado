@@ -152,7 +152,7 @@ mod tests {
     fn every_word_of_the_tour_has_its_spanish() {
         for (_, title, line) in STEPS {
             for words in [title, line] {
-                assert!(crate::i18n::translations(words).count() >= 1, "{words}");
+                assert!(crate::i18n::translation(words).is_some(), "{words}");
             }
         }
     }

@@ -5,7 +5,7 @@ use super::Shell;
 use crate::gfx::Color;
 use crate::theme::{bold, ACCENT, BORDER_GLASS, GLASS_BLUR, GLASS_SATURATION, GLASS_TINT, SURFACE, SURFACE_HOVER, TEXT, TEXT_SECONDARY};
 use crate::ui::{div, icon, id, row, sub, text, Curve, El, Id, Ui};
-use crate::widgets::{bounce, hover};
+use crate::widgets::{bounce, drag_line, hover};
 
 // the folded disc is as wide as the corner buttons under it, and the open pill stands tall above them
 const WIDTH: f32 = 36.0;
@@ -149,6 +149,7 @@ pub(super) fn control<'a>(shell: &mut Shell, ui: &mut Ui, animate: bool) -> El<'
     }
 
     let level = shell.shown_volume();
+    let filled = ui.glide(sub(me, 22), level, dragging);
     let t = ui.anim(sub(me, 20), if shell.volume.open { 1.0 } else { 0.0 }, if animate && !reopened { 0.34 } else { 0.0 }, Curve::Ios);
     let held = ui.anim(sub(me, 21), if dragging { 1.0 } else { 0.0 }, 0.2, Curve::Ease);
     let lit = hover(ui, me);
@@ -166,7 +167,7 @@ pub(super) fn control<'a>(shell: &mut Shell, ui: &mut Ui, animate: bool) -> El<'
         .bg(if glass_on { GLASS_TINT.lerp(Color::WHITE, 0.08 * lit) } else { SURFACE.lerp(SURFACE_HOVER, lit) })
         .stroke(1.0, BORDER_GLASS)
         .scale(press + (1.0 - press) * t)
-        .child(div().absolute(None, Some(0.0), Some(0.0), Some(0.0)).h(height * level).bg(Color::WHITE.with_alpha((0.3 + 0.2 * held) * t)))
+        .child(div().absolute(None, Some(0.0), Some(0.0), Some(0.0)).h(height * filled).bg(Color::WHITE.with_alpha((0.3 + 0.2 * held) * t)))
         .child_if(t < 0.99, || row().absolute(None, Some(0.0), Some(0.0), Some(0.0)).h(WIDTH).center().child(icon(speaker, 15.0, Color::WHITE.with_alpha(1.0 - t))));
     if glass_on {
         pill = pill.glass(GLASS_BLUR, GLASS_SATURATION);
@@ -196,6 +197,8 @@ pub(super) fn bar<'a>(shell: &mut Shell, ui: &mut Ui) -> El<'a> {
         shell.volume.wanted = None;
     }
     let level = shell.shown_volume();
+    let held = ui.dragging(me);
+    let filled = ui.glide(sub(me, 22), level, held);
     let lit = hover(ui, me);
     let speaker = if level <= 0.001 { "mute" } else { "volume" };
     row()
@@ -211,7 +214,7 @@ pub(super) fn bar<'a>(shell: &mut Shell, ui: &mut Ui) -> El<'a> {
                 .radius(BAR_HEIGHT * 0.5)
                 .clip()
                 .bg(Color::WHITE.with_alpha(0.12 + 0.05 * lit))
-                .child(div().absolute(Some(0.0), None, Some(0.0), Some(0.0)).w_pct(level).bg(Color::WHITE.with_alpha(0.85))),
+                .child(div().absolute(Some(0.0), None, Some(0.0), Some(0.0)).w_pct(filled).bg(Color::WHITE.with_alpha(0.85))),
         )
         .child(text(format!("{}%", (level * 100.0).round() as i32), bold(12.5, Color::WHITE.with_alpha(0.7))).w(38.0))
 }
@@ -256,9 +259,7 @@ pub(super) fn mini<'a>(shell: &mut Shell, ui: &mut Ui) -> El<'a> {
 
     let level = shell.shown_volume().clamp(0.0, 1.0);
     let mute_lit = hover(ui, mute_id);
-    let bar_lit = hover(ui, bar_id).max(if ui.dragging(bar_id) { 1.0 } else { 0.0 });
     let speaker = if level <= 0.001 { "mute" } else { "volume" };
-    let track_h = 3.0 + 2.0 * bar_lit;
 
     row()
         .gap(4.0)
@@ -274,27 +275,7 @@ pub(super) fn mini<'a>(shell: &mut Shell, ui: &mut Ui) -> El<'a> {
                 .bg(SURFACE_HOVER.with_alpha(mute_lit))
                 .child(icon(speaker, 14.0, TEXT_SECONDARY.lerp(TEXT, mute_lit))),
         )
-        .child(
-            div()
-                .id(bar_id)
-                .w(72.0)
-                .h(20.0)
-                .no_shrink()
-                .child(
-                    div()
-                        .absolute(Some((20.0 - track_h) * 0.5), Some(0.0), None, Some(0.0))
-                        .h(track_h)
-                        .radius(track_h * 0.5)
-                        .bg(Color::WHITE.with_alpha(0.14))
-                        .clip()
-                        .child(
-                            div()
-                                .absolute(Some(0.0), None, Some(0.0), Some(0.0))
-                                .w_pct(level)
-                                .bg(ACCENT.with_alpha(0.88 + 0.12 * bar_lit)),
-                        ),
-                ),
-        )
+        .child(drag_line(ui, bar_id, 20.0, 3.0, level, (0.14, ACCENT)).w(72.0).no_shrink())
 }
 
 // seconds until an open pill folds itself away, so the event loop wakes for it

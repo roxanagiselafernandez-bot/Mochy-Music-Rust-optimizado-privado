@@ -206,7 +206,7 @@ pub fn pick_top_result(candidates: &[Candidate], query: &str) -> Option<YTItem> 
         let exact_artist = candidates
             .iter()
             .filter(|c| matches!(c.item, YTItem::Artist(_)))
-            .filter(|c| fold_phrase(c.item.title()) == q_phrase)
+            .filter(|c| search_words(c.item.title()).concat() == q_words.concat())
             .filter(|c| c.from_card || c.order <= 3 || c.popularity >= 10_000)
             .max_by_key(|c| (c.from_card, c.popularity, usize::MAX - c.order));
         if let Some(artist) = exact_artist {
@@ -271,6 +271,43 @@ fn find_studio_companion(candidates: &[Candidate], vid: &SongItem, q_set: &HashS
         .map(|c| c.item.clone())
 }
 
+// which query words these words answer, where wi-fi skeleton and wifiskeleton are the same name
+fn answered(q_words: &[String], words: &[String]) -> Vec<bool> {
+    let mut hit: Vec<bool> = q_words.iter().map(|q| words.contains(q)).collect();
+    for from in 0..q_words.len() {
+        for to in from + 2..=q_words.len().min(from + 4) {
+            if words.contains(&q_words[from..to].concat()) {
+                hit[from..to].fill(true);
+            }
+        }
+    }
+    for (q, hit) in q_words.iter().zip(&mut hit) {
+        *hit |= q.len() >= 5 && (2..=4).any(|n| words.windows(n).any(|w| w.concat() == *q));
+    }
+    hit
+}
+
+// whether a song is by this artist, or a fan's upload that names them in its title
+pub fn is_by(song: &SongItem, artist: &str) -> bool {
+    let name = search_words(artist).concat();
+    !name.is_empty() && (search_words(&song.artist_names()).concat().contains(&name) || search_words(&song.title).concat().contains(&name))
+}
+
+// official songs and fan uploads in one list, best match first, without the uploads that only repeat an official song
+pub fn merge_songs(official: Vec<Candidate>, uploads: Vec<Candidate>, query: &str) -> Vec<Candidate> {
+    let q_words = search_words(query);
+    let titles: Vec<String> = official.iter().map(|c| core_title_words(c.item.title()).concat()).filter(|t| t.chars().count() >= 6).collect();
+    let wants_variant = q_words.iter().any(|w| VARIANT_WORDS.contains(&w.as_str()));
+    let mut all = official;
+    all.extend(uploads.into_iter().filter(|c| {
+        let title = search_words(c.item.title()).concat();
+        wants_variant || !titles.iter().any(|t| title.contains(t))
+    }));
+    let mut all = dedup_candidates(all);
+    rank_songs(&mut all, query);
+    all
+}
+
 // checks whether two songs represent the same track edition so explicit and clean duplicates do not repeat under top result
 pub fn is_same_song_edition(a: &YTItem, b: &YTItem) -> bool {
     match (a, b) {
@@ -321,8 +358,10 @@ pub fn score_candidate(
 
     let mut matched = 0usize;
     let mut prefix_matched = 0usize;
-    for qw in q_words {
-        if known.contains(qw.as_str()) {
+    let in_title = answered(q_words, &title_words);
+    let in_credit = answered(q_words, &credit_words);
+    for (i, qw) in q_words.iter().enumerate() {
+        if in_title[i] || in_credit[i] {
             matched += 1;
         } else if known.iter().any(|k| k.starts_with(qw.as_str()) || (qw.len() >= 4 && qw.starts_with(k))) {
             prefix_matched += 1;
@@ -348,9 +387,7 @@ pub fn score_candidate(
     }
 
     // song plus artist query like blinding lights the weeknd or cruel summer taylor
-    let title_hits = q_words.iter().filter(|w| title_words.contains(w)).count();
-    let credit_hits = q_words.iter().filter(|w| credit_words.contains(w)).count();
-    if title_hits > 0 && credit_hits > 0 && matched == q_words.len() {
+    if in_title.contains(&true) && in_credit.contains(&true) && matched == q_words.len() {
         score += 85;
     }
 
@@ -371,7 +408,8 @@ pub fn score_candidate(
             } else if is_omv {
                 score -= 25;
             } else if is_ugc {
-                score -= 75;
+                // an upload with every word typed is likely a song that never came out, so it goes above official ones that only share the artist
+                score -= if matched == q_words.len() { 20 } else { 75 };
             }
             // penalize unrequested covers, remixes, live, karaoke, sped up or fan uploads
             for tw in &title_words {
@@ -643,6 +681,27 @@ mod tests {
     }
 
     #[test]
+    fn finds_songs_only_fans_uploaded_and_split_artist_names() {
+        let at = |item, order| Candidate { item, order, from_card: false, popularity: 1_000 };
+        let official = vec![
+            at(song("a", "Nope your too late i already died", "wifiskeleton", "MUSIC_VIDEO_TYPE_ATV"), 0),
+            at(song("b", "suburban daredevil", "wifiskeleton", "MUSIC_VIDEO_TYPE_ATV"), 1),
+        ];
+        let uploads = vec![
+            at(song("c", "wifiskeleton - nope your too late i already died (lyrics)", "fan", "MUSIC_VIDEO_TYPE_UGC"), 0),
+            at(song("d", "wifiskeleton - emily looked so hot in her room", "fan", "MUSIC_VIDEO_TYPE_UGC"), 1),
+        ];
+        let found = merge_songs(official.clone(), uploads.clone(), "wi-fi skeleton emily looked so hot in her room");
+        assert_eq!(found.iter().map(|c| c.item.id()).collect::<Vec<_>>(), ["song-d", "song-a", "song-b"]);
+        // someone after the lyrics video still gets it
+        assert!(merge_songs(official, uploads, "wifiskeleton nope lyrics").iter().any(|c| c.item.id() == "song-c"));
+        let YTItem::Song(s) = song("d", "wifiskeleton - emily", "fan", "x") else { unreachable!() };
+        assert!(is_by(&s, "Wi-Fi Skeleton") && !is_by(&s, "Alex G"));
+        let artist = vec![Candidate { item: artist("UCw", "wifiskeleton", "Artist"), order: 0, from_card: true, popularity: 230_000 }];
+        assert_eq!(pick_top_result(&artist, "Wi-Fi Skeleton").unwrap().id(), "artist-UCw");
+    }
+
+    #[test]
     fn merges_song_metadata_across_duplicate_candidates() {
         let sparse = YTItem::Song(SongItem {
             id: "dup1".into(),
@@ -696,6 +755,21 @@ mod tests {
         assert_eq!(parse_youtube_url("https://music.youtube.com/playlist?list=PL12345"), Some(ParsedYouTubeUrl::Playlist("PL12345".into())));
         assert_eq!(parse_youtube_url("https://music.youtube.com/browse/MPREb_abc123"), Some(ParsedYouTubeUrl::Album("MPREb_abc123".into())));
         assert_eq!(parse_youtube_url("blinding lights"), None);
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn live_search_reaches_songs_only_fans_uploaded() {
+        let yt = crate::youtube::innertube::InnerTube::new();
+        for q in ["Wi-Fi Skeleton", "wifiskeleton emily looked so hot in her room", "wi-fi skeleton my twenty first reason"] {
+            let found = yt.search_songs(q).await.unwrap();
+            println!("\n=== {q}: {} songs, more={}", found.items.len(), found.continuation.is_some());
+            for item in found.items.iter().take(6) {
+                let YTItem::Song(s) = item else { continue };
+                println!("  {} | {} | {:?} | {:?}", s.title, s.artist_names(), s.duration, s.music_video_type);
+            }
+            assert!(found.items.len() > 20);
+        }
     }
 
     #[tokio::test]

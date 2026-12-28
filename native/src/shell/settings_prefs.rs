@@ -125,14 +125,12 @@ pub(crate) const SEARCH_INDEX: &[SearchEntry] = &[
     SearchEntry { title: "Updates", keywords: "update version github release", cat: Category::Advanced, sub: None },
     SearchEntry { title: "Lyrics text size", keywords: "scale size font", cat: Category::NowPlaying, sub: None },
     SearchEntry { title: "Romanise lyrics", keywords: "romaji korean hangul pinyin", cat: Category::NowPlaying, sub: None },
-    SearchEntry { title: "Readings in Hangul (Japanese, Chinese)", keywords: "korean hangul pronunciation japanese chinese 한글 발음", cat: Category::NowPlaying, sub: None },
     SearchEntry { title: "Apple Music animated covers", keywords: "animated covers apple music tidal motion canvas moving background mirror", cat: Category::NowPlaying, sub: None },
     SearchEntry { title: "High quality animated covers", keywords: "sharpest best quality hd animated covers motion canvas", cat: Category::NowPlaying, sub: None },
     SearchEntry { title: "YouTube video background", keywords: "youtube video music video cover mv", cat: Category::NowPlaying, sub: None },
     SearchEntry { title: "Distance blur", keywords: "lyrics blur", cat: Category::NowPlaying, sub: None },
     SearchEntry { title: "High quality bloom", keywords: "glow bloom lyrics", cat: Category::NowPlaying, sub: None },
     SearchEntry { title: "Data saver", keywords: "bandwidth low", cat: Category::Behavior, sub: None },
-    SearchEntry { title: "Language", keywords: "language korean english spanish español idioma 한국어 언어", cat: Category::Behavior, sub: None },
     SearchEntry { title: "Background restriction", keywords: "background ram memory battery sleep light low power", cat: Category::Behavior, sub: None },
     SearchEntry { title: "Hide explicit songs", keywords: "explicit filter home", cat: Category::Behavior, sub: None },
     #[cfg(target_os = "linux")]
@@ -301,16 +299,6 @@ pub(crate) fn high_bloom_enabled(s: &AppSettings) -> bool {
     pref_bool(s, &["nowPlaying", "lyricsHighBloom"], s.lyrics_glow)
 }
 
-// japanese and chinese readings in hangul, on by default when the app speaks korean, the way the phone does it
-pub(crate) fn hangul_readings(s: &AppSettings) -> bool {
-    pref_bool(s, &["nowPlaying", "hangulReadings"], crate::i18n::korean())
-}
-
-// "system", "en", "ko" or "es"
-pub(crate) fn language(s: &AppSettings) -> &str {
-    pref_str(s, &["behavior", "language"], "system")
-}
-
 pub(crate) fn romanize_enabled(s: &AppSettings) -> bool {
     pref_bool(s, &["nowPlaying", "romanizeLyrics"], true)
 }
@@ -470,7 +458,7 @@ pub(crate) fn search_matches(query: &str) -> Vec<&'static SearchEntry> {
     SEARCH_INDEX
         .iter()
         .filter(|e| {
-            let translated = |s: &str| crate::i18n::translations(s).any(|t| t.to_lowercase().contains(&q));
+            let translated = |s: &str| crate::i18n::translation(s).is_some_and(|t| t.to_lowercase().contains(&q));
             e.title.to_lowercase().contains(&q) || e.keywords.to_lowercase().contains(&q) || e.cat.label().to_lowercase().contains(&q) || translated(e.title) || translated(e.cat.label())
         })
         .collect()
@@ -487,7 +475,6 @@ mod tests {
         assert!(search_matches("bloom").iter().any(|e| e.cat == Category::NowPlaying));
         assert!(search_matches("onboarding").iter().any(|e| e.cat == Category::Experimental));
         assert!(search_matches("descriptions").is_empty());
-        assert!(search_matches("한글").iter().any(|e| e.cat == Category::NowPlaying));
     }
 
     #[test]

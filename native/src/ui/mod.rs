@@ -159,6 +159,14 @@ impl Default for Ui {
     }
 }
 
+// where a gliding bar is and how fast it's going
+#[derive(Clone, Copy)]
+struct Glide {
+    x: f32,
+    v: f32,
+    moving: bool,
+}
+
 impl Ui {
     pub fn new() -> Self {
         Self { still: false,
@@ -612,6 +620,24 @@ impl Ui {
         value
     }
 
+    // a bar's fill, stuck to the pointer while held and gliding over any other jump, while a song's own slow progress is drawn as it comes so playing never asks for extra frames
+    pub fn glide(&mut self, id: Id, target: f32, held: bool) -> f32 {
+        let (dt, still) = (self.dt, self.still);
+        let g = self.memory::<Option<Glide>>(id);
+        let mut next = g.unwrap_or(Glide { x: target, v: 0.0, moving: false });
+        let gap = (target - next.x).abs();
+        next.moving = !still && gap > if next.moving { 0.0008 } else { 0.012 };
+        if next.moving {
+            // the first frame after a pause would otherwise jump the whole way
+            (next.x, next.v) = anim::damped_step(next.x, next.v, target, if held { 0.018 } else { 0.05 }, dt.min(1.0 / 30.0));
+        } else {
+            (next.x, next.v) = (target, 0.0);
+        }
+        *g = Some(next);
+        self.moving |= next.moving;
+        next.x.clamp(0.0, 1.0)
+    }
+
     // 0 to 1 and back as on flips, on the ios curve
     pub fn flag(&mut self, id: Id, on: bool, duration: f32) -> f32 {
         self.anim(id, if on { 1.0 } else { 0.0 }, duration, Curve::Ios)
@@ -733,6 +759,33 @@ mod tests {
     }
 
     use super::*;
+
+    #[test]
+    fn a_bar_glides_over_jumps_but_not_over_a_playing_song() {
+        let mut ui = Ui::new();
+        ui.still = false;
+        let mut time = 0.0;
+        let mut frame = |ui: &mut Ui, target: f32| {
+            time += 1.0 / 60.0;
+            ui.begin(time, 1.0 / 60.0);
+            let x = ui.glide(9, target, false);
+            (x, ui.end())
+        };
+        assert_eq!(frame(&mut ui, 0.2), (0.2, false));
+        assert_eq!(frame(&mut ui, 0.202), (0.202, false), "a song's own progress asks for no extra frames");
+        let mut last = 0.202;
+        let mut frames = 0;
+        loop {
+            let (x, moving) = frame(&mut ui, 0.8);
+            assert!(x >= last && x <= 0.8, "it never goes back or past the spot");
+            (last, frames) = (x, frames + 1);
+            if !moving {
+                break;
+            }
+        }
+        assert_eq!(last, 0.8);
+        assert!((10..40).contains(&frames), "{frames} frames");
+    }
 
     #[test]
     fn typing_replaces_selected_text() {

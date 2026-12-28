@@ -57,6 +57,9 @@ impl YouTubeClient {
         send_origin_headers: true,
     };
 
+    // all of youtube rather than its music side, where songs only fans uploaded live
+    pub const WEB_YOUTUBE: YouTubeClient = YouTubeClient { api_origin: "https://www.youtube.com", ..Self::WEB };
+
     pub const VISION_OS: YouTubeClient = YouTubeClient {
         name: "VISIONOS",
         version: "1.04",

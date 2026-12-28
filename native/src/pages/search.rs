@@ -12,7 +12,7 @@ use crate::widgets::{bounce, filter_capsule, hover, text_field, TextFieldOpts};
 use mochy_core::library::{LibrarySnapshot, PlaylistSummary};
 use mochy_core::local::LocalTrack;
 use mochy_core::youtube::models::{MoodSection, PlaylistItem, SearchSuggestions, SongItem, YTItem};
-use mochy_core::youtube::search::{fold_phrase, parse_youtube_url, search_words};
+use mochy_core::youtube::search::{fold_phrase, is_by, parse_youtube_url, search_words};
 use std::collections::{HashMap, HashSet};
 
 pub const FIELD: &str = "search-field";
@@ -52,6 +52,8 @@ struct LibraryCacheKey {
 #[derive(Default)]
 pub struct SearchPage {
     pub query: String,
+    // set while looking only through one artist's songs
+    artist: Option<String>,
     // which query and filter the current results belong to
     pub shown: Option<(String, usize)>,
     pub results: Option<Result<SearchOutcome, String>>,
@@ -93,10 +95,41 @@ pub enum SearchAction {
     Forget(usize),
 }
 
+// the songs filter, the one an artist's own search stays on
+const SONGS: usize = 1;
+
 impl SearchPage {
+    // an empty search over one artist, which lists all their songs until something is typed
+    pub fn within(&mut self, artist: Option<String>) {
+        self.query.clear();
+        self.filter = if artist.is_some() { SONGS } else { 0 };
+        self.artist = artist;
+        self.category = None;
+        self.shown = None;
+        self.results = None;
+        self.suggestions = None;
+        self.typed_at = 0.0;
+    }
+
+    // the words youtube gets, the artist's name ahead of what's typed
+    pub fn asked(&self) -> String {
+        match &self.artist {
+            Some(artist) => format!("{artist} {}", self.query.trim()).trim().to_string(),
+            None => self.query.trim().to_string(),
+        }
+    }
+
+    fn in_scope(&self, item: &YTItem) -> bool {
+        self.artist.as_ref().is_none_or(|artist| matches!(item, YTItem::Song(s) if is_by(s, artist)))
+    }
+
     pub fn accept(&mut self, query: String, filter: Option<String>, result: Result<SearchOutcome, String>) {
         let index = FILTERS.iter().position(|(_, f)| f.map(str::to_string) == filter).unwrap_or(0);
-        if self.query.trim() == query && self.filter == index {
+        if self.asked() == query && self.filter == index {
+            let mut result = result;
+            if let Ok(found) = &mut result {
+                found.items.retain(|item| self.in_scope(item));
+            }
             self.loading = false;
             self.loading_more = false;
             self.shown = Some((query, index));
@@ -107,10 +140,11 @@ impl SearchPage {
 
     pub fn accept_more(&mut self, query: String, filter: String, result: Result<(Vec<YTItem>, Option<String>), String>) {
         let index = FILTERS.iter().position(|(_, f)| *f == Some(filter.as_str())).unwrap_or(0);
-        if self.query.trim() != query || self.filter != index {
+        if self.asked() != query || self.filter != index {
             return;
         }
         self.loading_more = false;
+        let result = result.map(|(more, next)| (more.into_iter().filter(|item| self.in_scope(item)).collect::<Vec<_>>(), next));
         if let (Ok((more, next)), Some(Ok(found))) = (result, self.results.as_mut()) {
             let mut seen: HashSet<String> = found.items.iter().map(YTItem::id).collect();
             for item in more {
@@ -215,12 +249,16 @@ impl SearchPage {
         }
         self.category_at = 0.0;
 
+        if ui.clicked(id("search-artist")) {
+            self.within(None);
+        }
+
         let (field, changed, submitted) = text_field(
             ui,
             id(FIELD),
             &mut self.query,
             TextFieldOpts {
-                placeholder: "Songs, artists, albums, playlists, or a YouTube link",
+                placeholder: if self.artist.is_some() { "Search this artist's songs" } else { "Songs, artists, albums, playlists, or a YouTube link" },
                 max_len: 160,
                 icon: Some("search"),
                 clearable: true,
@@ -241,7 +279,7 @@ impl SearchPage {
         let mut forced_submit = submitted;
         self.handle_interactive_clicks(ui, history, now, &mut forced_submit, &mut actions);
 
-        let query = self.query.trim().to_string();
+        let query = self.asked();
         let searching = !query.is_empty();
         if searching != self.was_searching {
             self.was_searching = searching;
@@ -268,7 +306,7 @@ impl SearchPage {
         } else {
             self.refresh_library_hits(&query, library, local_tracks, hide_explicit);
             let is_url = parse_youtube_url(&query).is_some();
-            if !is_url && query.chars().count() >= 2 && self.suggest_asked != query {
+            if self.artist.is_none() && !is_url && query.chars().count() >= 2 && self.suggest_asked != query {
                 if now - self.typed_at > SUGGEST_SETTLE {
                     self.suggest_asked = query.clone();
                     actions.push(SearchAction::Suggest(query.clone()));
@@ -314,8 +352,12 @@ impl SearchPage {
             if let Some(chips) = suggestion_chips(ui, &this.suggestions) {
                 body = body.child(chips.opacity(sug_fade));
             }
+            let scope = match &this.artist {
+                Some(artist) => artist_chip(ui, artist),
+                None => filter_capsule(ui, "search-chip", &FILTER_LABELS, this.filter),
+            };
             body = body
-                .child(filter_capsule(ui, "search-chip", &FILTER_LABELS, this.filter).opacity(mode_fade))
+                .child(scope.opacity(mode_fade))
                 .child(this.results_view(ui, covers, usable, &query, mode_fade));
         }
         let page = col().scroll_y(id("search")).w_full().h_full().pad(frame.top, frame.gutter, frame.bottom, frame.content_x).child(body);
@@ -374,7 +416,7 @@ impl SearchPage {
         if self.filter > 0 && !self.loading_more && ui.clicked(id("search-load-more")) {
             if let (Some(Ok(found)), Some(filter_key)) = (&self.results, FILTERS[self.filter].1) {
                 if let Some(token) = found.continuation.clone() {
-                    let q = self.query.trim().to_string();
+                    let q = self.asked();
                     if !q.is_empty() {
                         self.loading_more = true;
                         actions.push(SearchAction::LoadMore { query: q, filter: filter_key, token });
@@ -716,7 +758,7 @@ fn section_header<'a>(ui: &mut Ui, title: &str, has_more: bool) -> El<'a> {
         .w_full()
         .align_center()
         .margin(14.0, 0.0, 4.0, 4.0)
-        .child(text(title.to_string(), bold(17.0, TEXT_SECONDARY)).grow(1.0).min_w(0.0));
+        .child(text(crate::i18n::tr(title.into()).into_owned(), bold(17.0, TEXT_SECONDARY)).grow(1.0).min_w(0.0));
     if let Some(chip_idx) = chip {
         let me = id_at("search-see-all", chip_idx);
         let lit = hover(ui, me);
@@ -761,6 +803,27 @@ fn correction_banner<'a>(ui: &mut Ui, query: &str, found: &SearchOutcome) -> Opt
                     .bg(Color::WHITE.with_alpha(0.1 + 0.08 * lit))
                     .child(text(target.to_string(), bold(13.5, TEXT))),
             ),
+    )
+}
+
+// whose songs the search looks through, and a cross to go back to searching everything
+fn artist_chip<'a>(ui: &mut Ui, artist: &'a str) -> El<'a> {
+    let me = id("search-artist");
+    let lit = hover(ui, me);
+    let press = bounce(ui, me, 1.0, 0.95);
+    row().child(
+        row()
+            .id(me)
+            .h(32.0)
+            .px(14.0)
+            .gap(8.0)
+            .radius(16.0)
+            .align_center()
+            .bg(ACCENT.with_alpha(0.92 + 0.08 * lit))
+            .scale(press)
+            .child(icon("artist", 13.0, ACCENT_INK))
+            .child(text_raw(artist, bold(13.0, ACCENT_INK).lines(1)))
+            .child(icon("close", 11.0, ACCENT_INK)),
     )
 }
 
@@ -1076,7 +1139,7 @@ fn item_top_subtitle(item: &YTItem) -> String {
             }
             parts.join(" · ")
         }
-        YTItem::Artist(a) => strip_leading_kind(a.subtitle.as_deref().unwrap_or(""), "Artist"),
+        YTItem::Artist(_) => strip_leading_kind(&item_subtitle(item), "Artista"),
         other => item_subtitle(other),
     }
 }
@@ -1116,7 +1179,7 @@ fn item_subtitle(item: &YTItem) -> String {
                 None => names,
             }
         }
-        YTItem::Artist(a) => a.subtitle.clone().unwrap_or_else(|| "Artist".into()),
+        YTItem::Artist(a) => crate::i18n::tr(a.subtitle.as_deref().unwrap_or("Artist").into()).into_owned(),
         YTItem::Playlist(p) => match (&p.author, &p.song_count_text) {
             (Some(a), Some(c)) if !a.is_empty() && !c.is_empty() => format!("{a} · {c}"),
             (Some(a), _) if !a.is_empty() => a.clone(),
@@ -1285,6 +1348,24 @@ mod tests {
             music_video_type: Some("MUSIC_VIDEO_TYPE_ATV".into()),
             source: None,
         }
+    }
+
+    #[test]
+    fn an_artist_search_keeps_to_their_songs() {
+        let mut page = SearchPage::default();
+        page.within(Some("Wi-Fi Skeleton".into()));
+        assert_eq!(page.asked(), "Wi-Fi Skeleton");
+        page.query = " emily ".into();
+        let items = vec![
+            YTItem::Song(sample_song("a", "emily", "wifiskeleton", false)),
+            YTItem::Song(sample_song("b", "wifiskeleton - emily", "fan", false)),
+            YTItem::Song(sample_song("c", "emily", "Alex G", false)),
+        ];
+        page.accept("Wi-Fi Skeleton emily".into(), Some("songs".into()), Ok(SearchOutcome { items, ..SearchOutcome::default() }));
+        let Some(Ok(found)) = &page.results else { panic!("no results") };
+        assert_eq!(found.items.len(), 2);
+        page.within(None);
+        assert!(page.asked().is_empty() && page.filter == 0);
     }
 
     fn sample_snapshot() -> LibrarySnapshot {

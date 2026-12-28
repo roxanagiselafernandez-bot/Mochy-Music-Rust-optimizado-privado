@@ -1364,8 +1364,6 @@ fn render_now_playing<'a>(shell: &mut Shell, ui: &mut Ui, dirty: &mut bool) -> E
         BentoMotif::Pills,
         MOTIF_SAGE,
     );
-    let hangul = super::settings_prefs::hangul_readings(&shell.settings);
-    let (r_hangul, f_hangul) = toggle_row(ui, id("np-ly-hangul"), Some("lyrics"), "Readings in Hangul (Japanese, Chinese)", hangul);
     let (r_blur, f_blur) = bento_toggle_card(
         ui,
         id("np-ly-blur"),
@@ -1420,15 +1418,6 @@ fn render_now_playing<'a>(shell: &mut Shell, ui: &mut Ui, dirty: &mut bool) -> E
         *dirty = true;
     }
     // the readings are worked out as lyrics load, so the song playing now loads its lyrics again to show the change at once
-    if f_hangul {
-        set_pref(&mut shell.settings, &["nowPlaying", "hangulReadings"], json!(!hangul));
-        super::romanize::HANGUL.store(!hangul, std::sync::atomic::Ordering::Relaxed);
-        if let (Some(song), super::LyricsState::Found(_)) = (shell.current.clone(), &shell.lyrics) {
-            let pick = shell.lyrics_source.map_or(crate::backend::LyricsPick::Usual, crate::backend::LyricsPick::Provider);
-            shell.backend.lyrics(song, pick);
-        }
-        *dirty = true;
-    }
     if f_blur {
         shell.settings.lyrics_blur = !shell.settings.lyrics_blur;
         *dirty = true;
@@ -1492,7 +1481,6 @@ fn render_now_playing<'a>(shell: &mut Shell, ui: &mut Ui, dirty: &mut bool) -> E
                 .child(row_divider())
                 .child(r_offset)
                 .child_if(romanize, row_divider)
-                .child_if(romanize, || r_hangul)
                 .child_if(anim_covers, row_divider)
                 .child_if(anim_covers, || r_hq)
                 .child(row_divider())
@@ -1595,7 +1583,7 @@ fn render_behavior<'a>(shell: &mut Shell, ui: &mut Ui, dirty: &mut bool) -> El<'
         *dirty = true;
     }
 
-    let group = card_group().child(language_row(shell, ui, dirty)).child(row_divider()).child(r_data).child(row_divider()).child(r_bg).child(row_divider()).child(r_exp);
+    let group = card_group().child(r_data).child(row_divider()).child(r_bg).child(row_divider()).child(r_exp);
     #[cfg(any(target_os = "linux", windows))]
     let group = tray_rows(shell, ui, dirty, group);
 
@@ -1742,29 +1730,6 @@ fn render_appearance<'a>(shell: &mut Shell, ui: &mut Ui, dirty: &mut bool) -> El
         )
         .child(section_title("Fine-tuning"))
         .child(card_group().child(r_rad).child(row_divider()).child(r_bq).child(row_divider()).child(r_eb).child(row_divider()).child(r_hero))
-}
-
-// the app's language: the computer's own, or english, korean or spanish whatever the computer uses
-fn language_row<'a>(shell: &mut Shell, ui: &mut Ui, dirty: &mut bool) -> El<'a> {
-    let opts = [("system", "System"), ("en", "English"), ("ko", "한국어"), ("es", "Español")];
-    let current = super::settings_prefs::language(&shell.settings).to_string();
-    let mut pills = row().gap(6.0);
-    for (idx, (value, label)) in opts.into_iter().enumerate() {
-        let me = id_at("bh-lang", idx);
-        if ui.clicked(me) && value != current {
-            set_pref(&mut shell.settings, &["behavior", "language"], json!(value));
-            crate::i18n::set_choice(value);
-            // korean lyrics drop their romanised line in korean, so the song playing now loads its lyrics again
-            if let (Some(song), super::LyricsState::Found(_)) = (shell.current.clone(), &shell.lyrics) {
-                let pick = shell.lyrics_source.map_or(crate::backend::LyricsPick::Usual, crate::backend::LyricsPick::Provider);
-                shell.backend.lyrics(song, pick);
-            }
-            *dirty = true;
-        }
-        pills = pills.child(action_pill(ui, me, label, false, value == current));
-    }
-    let copy = col().grow(1.0).min_w(0.0).child(text("Language", bold(14.0, TEXT)));
-    row().w_full().min_h(52.0).px(14.0).py(10.0).gap(13.0).child(light_badge("info")).child(copy).child(pills)
 }
 
 // three pills for how sharp blurs are, with a line under saying what the picked one costs

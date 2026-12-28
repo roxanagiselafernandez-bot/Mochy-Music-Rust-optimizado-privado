@@ -28,6 +28,7 @@ pub enum ArtistAction {
     Retry,
     Play(Vec<SongItem>, bool),
     Radio,
+    Search,
     Open(YTItem),
 }
 
@@ -100,6 +101,9 @@ impl ArtistView {
         if ui.clicked(id("artist-radio")) {
             action = ArtistAction::Radio;
         }
+        if ui.clicked(id("artist-search")) {
+            action = ArtistAction::Search;
+        }
         let hero_h = Self::hero_height(area.h);
         let scroll = ui.scroll_offset(id("artist"));
         let still = self.still(area.w, hero_h).and_then(|url| covers.get(&url, area.w, hero_h));
@@ -145,6 +149,7 @@ impl ArtistView {
         let buttons = row()
             .gap(8.0)
             .align_center()
+            .child(pill(ui, "artist-search", "search", "Search their songs"))
             .child(pill(ui, "artist-play", "play", "Play"))
             .child(round(ui, "artist-shuffle", "shuffle"))
             .child(round(ui, "artist-radio", "radio"));

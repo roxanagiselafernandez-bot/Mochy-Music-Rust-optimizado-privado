@@ -3,6 +3,7 @@
 use super::alert::{Alert, AlertAction};
 use super::settings_prefs::{animated_covers_enabled, autoplay_enabled, canvas_high_quality, crossfade_secs, high_quality_stream, pref_bool, pref_f32, yt_video_enabled};
 use super::{LyricsState, Shell};
+use crate::ui::{Id, Ui};
 use crate::backend::Playable;
 use mochy_core::library::PlayerSession;
 use mochy_core::link::RemoteView;
@@ -83,6 +84,16 @@ pub(crate) struct PlayQueue {
     // what was last written down for "Save last state": song, index, queue length and paused, and when
     pub saved: Option<(String, usize, usize, bool)>,
     pub saved_at: f32,
+}
+
+// how long a seek line waits for the sound to reach the spot it was let go at
+const SEEK_HOLD: f32 = 2.0;
+
+// a seek line being dragged, or just let go: how far along it is from 0 to 1, and when the jump was sent
+pub(crate) struct Scrubbed {
+    line: Id,
+    at: f64,
+    sent_at: Option<f32>,
 }
 
 impl Shell {
@@ -493,6 +504,36 @@ impl Shell {
             return self.current.as_ref().and_then(|s| s.duration).map_or(0.0, |d| d as f64);
         }
         self.steered().map_or_else(|| self.player.duration(), |r| r.duration)
+    }
+
+    // where the seek lines show the song, under the pointer while one is dragged
+    pub(crate) fn shown_position(&self) -> f64 {
+        self.scrubbed.as_ref().map_or_else(|| self.position(), |s| s.at * self.duration())
+    }
+
+    // dragging a seek line, the song only jumps once it's let go so it never stutters on the way
+    pub(crate) fn scrub(&mut self, ui: &mut Ui, line: Id) {
+        let duration = self.duration();
+        if ui.dragging(line) && duration > 0.0 {
+            if let (Some(r), Some((x, _))) = (ui.rect(line), ui.input.pointer) {
+                let at = ((x - r.x) / r.w.max(1.0)).clamp(0.0, 1.0) as f64;
+                self.scrubbed = Some(Scrubbed { line, at, sent_at: None });
+            }
+            return;
+        }
+        let now = ui.time();
+        let Some((at, sent_at)) = self.scrubbed.as_ref().filter(|s| s.line == line).map(|s| (s.at, s.sent_at)) else { return };
+        let to = at * duration;
+        match sent_at {
+            None => {
+                self.scrubbed = Some(Scrubbed { line, at, sent_at: Some(now) });
+                self.seek(to);
+                ui.keep_moving();
+            }
+            // the sound takes a moment to get there, and until it does the old spot would flash back
+            Some(sent) if now - sent < SEEK_HOLD && (self.position() - to).abs() > 1.5 => ui.keep_moving(),
+            Some(_) => self.scrubbed = None,
+        }
     }
 
     pub(crate) fn seek(&mut self, to: f64) {
