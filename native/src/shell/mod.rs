@@ -35,6 +35,7 @@ mod settings_integrations;
 mod settings_modules;
 mod settings_prefs;
 mod import_sheet;
+pub(crate) mod together;
 mod palette;
 mod smart_form;
 mod playlist_form;
@@ -177,6 +178,7 @@ pub struct Shell {
     // the phone's sheet for making a playlist or changing one of yours
     pub playlist_form: playlist_form::PlaylistForm,
     pub import_sheet: import_sheet::ImportSheet,
+    pub(crate) together: together::Together,
     pub smart_form: smart_form::SmartForm,
     pub palette: palette::Palette,
     pub guide: guide::Guide,
@@ -377,6 +379,7 @@ impl Shell {
             queued_stream_meta: None,
             playlist_form: playlist_form::PlaylistForm::default(),
             import_sheet: import_sheet::ImportSheet::default(),
+            together: together::Together::default(),
             smart_form: smart_form::SmartForm::default(),
             palette: palette::Palette::default(),
             guide: guide::Guide::default(),
@@ -1077,13 +1080,16 @@ impl Shell {
 
     // whether hidden window ticks are needed at all, only while there's a song or timer to look after
     pub fn needs_background(&self) -> bool {
-        self.current.is_some() || self.play.want_now.is_some() || self.sleep_timer.is_running()
+        self.current.is_some() || self.play.want_now.is_some() || self.sleep_timer.is_running() || self.together.in_room()
     }
 
     // how long the event loop can sleep before the next frame, zero for live animations, a timer for slow ticks, none when idle
     pub fn next_wakeup(&self, ui: &Ui, viewport_h: f32, time: f32) -> Option<Duration> {
         if self.restricted {
             // while unfocused with background restriction on, skip decorative animations and tick slowly only when playing
+            if self.together.in_room() {
+                return Some(Duration::from_millis(250));
+            }
             if self.playing() || self.sleep_timer.is_running() || self.toast.is_some() {
                 return Some(Duration::from_secs(1));
             }
@@ -1093,7 +1099,7 @@ impl Shell {
         if self.onboarding.active() || !self.pending_images.is_empty() || self.full_progress.is_some() || closing_page {
             return Some(Duration::ZERO);
         }
-        if self.buffering() {
+        if self.buffering() || self.together.holding() {
             return Some(Duration::ZERO);
         }
         let synced_lyrics = matches!(&self.lyrics, LyricsState::Found(f) if f.is_synced);
@@ -1329,6 +1335,11 @@ impl Shell {
         smart_form::open(self);
     }
 
+    // snapshots only, the room sheet open, in a room with these people when there are any
+    pub fn snapshot_together(&mut self, people: &[&str]) {
+        together::snapshot(self, people);
+    }
+
     pub fn import_working(&self) -> bool {
         self.import_sheet.working()
     }
@@ -1448,6 +1459,7 @@ impl Shell {
         }
         onboarding::draw(self, ui, scene, text, m.width, m.height, time);
         import_sheet::draw(self, ui, scene, text, m.width, m.height);
+        together::draw(self, ui, scene, text, m.width, m.height);
         palette::draw(self, ui, scene, text, m.width, m.height);
         wrapped::draw(self, ui, scene, text, m.width, m.height);
         guide::draw(self, ui, scene, text, m.width, m.height);
@@ -1577,6 +1589,8 @@ impl Shell {
             self.palette.close();
         } else if self.import_sheet.is_open() {
             self.import_sheet.close();
+        } else if self.together.is_open() {
+            self.together.close();
         } else if self.onboarding.open {
             if self.onboarding.phone_modal != onboarding::PhoneModal::Closed {
                 if self.onboarding.phone_modal == onboarding::PhoneModal::Connect {
@@ -1760,6 +1774,9 @@ impl Shell {
         }
         if ui.clicked(id("pill-queue")) {
             self.toggle_pane(PaneTab::Queue);
+        }
+        if ui.clicked(id("pill-together")) {
+            self.together.open();
         }
         if ui.clicked(id("pill-lyrics")) {
             self.toggle_pane(PaneTab::Lyrics);

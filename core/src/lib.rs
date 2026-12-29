@@ -13,5 +13,6 @@ pub mod palette;
 pub mod profiles;
 pub mod recommend;
 pub mod song_about;
+pub mod together;
 pub mod updater;
 pub mod youtube;

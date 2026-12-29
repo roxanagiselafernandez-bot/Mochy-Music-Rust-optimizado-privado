@@ -22,6 +22,9 @@ fn is_bot_check(reason: &str) -> bool {
     lower.contains("not a bot") || lower.contains("login_required")
 }
 
+// a search page token of our own, the artist whose songs come next and youtube's own token after them
+const CATALOG: &str = "artist:";
+
 pub struct InnerTube {
     pub http: Client,
     pub stream_http: Client,
@@ -601,8 +604,9 @@ impl InnerTube {
         if search::parse_youtube_url(query).is_some() {
             return self.search(query, "songs").await;
         }
-        let (songs, videos, youtube) = tokio::join!(
+        let (songs, artists, videos, youtube) = tokio::join!(
             self.search_filtered_candidates(query, "EgWKAQIIAWoKEAkQBRAKEAMQBA=="),
+            self.search_filtered_candidates(query, "EgWKAQIgAWoKEAkQChAFEAMQBA=="),
             self.search_filtered_candidates(query, "EgWKAQIQAWoKEAkQChAFEAMQBA=="),
             self.search_youtube(query),
         );
@@ -615,7 +619,37 @@ impl InnerTube {
             .partition(|c| matches!(&c.item, YTItem::Song(s) if !s.is_video()));
         official.extend(more);
         let items = search::merge_songs(official, uploads, query).into_iter().map(|c| c.item).collect();
+        // an artist's name on its own also brings everything they put out, once more is asked for
+        let name = search::search_words(query).concat();
+        let artist = artists.ok().and_then(|(found, _)| {
+            found.into_iter().find_map(|c| match c.item {
+                YTItem::Artist(a) if !name.is_empty() && search::search_words(&a.title).concat() == name => Some(a.id),
+                _ => None,
+            })
+        });
+        let continuation = match artist {
+            Some(id) => Some(format!("{CATALOG}{id} {}", continuation.unwrap_or_default())),
+            None => continuation,
+        };
         Ok(SearchResult { items, continuation })
+    }
+
+    // the whole lists behind the songs and the videos on an artist's page. their albums would add a few more, at a request each,
+    // and that many at once makes youtube turn the next searches away
+    async fn artist_songs(&self, id: &str) -> Result<Vec<YTItem>, String> {
+        let mut found = Vec::new();
+        for section in self.artist(id).await?.sections {
+            if !matches!(section.items.first(), Some(YTItem::Song(_))) {
+                continue;
+            }
+            found.extend(section.items);
+            if let Some(more) = &section.more_browse_id {
+                found.extend(self.playlist(more).await.map(|p| p.songs).unwrap_or_default().into_iter().map(YTItem::Song));
+            }
+        }
+        let all = found.into_iter().enumerate().map(|(order, item)| Candidate { item, order, from_card: false, popularity: 0 });
+        let (uploads, official) = all.partition(|c| c.item.song().is_some_and(SongItem::is_video));
+        Ok(search::merge_songs(official, uploads, "").into_iter().map(|c| c.item).collect())
     }
 
     pub async fn search(&self, query: &str, filter: &str) -> Result<SearchResult, String> {
@@ -666,6 +700,11 @@ impl InnerTube {
     }
 
     pub async fn search_continuation(&self, token: &str) -> Result<SearchResult, String> {
+        if let Some((artist, next)) = token.strip_prefix(CATALOG).and_then(|t| t.split_once(' ')) {
+            // youtube's own next page still follows, even when the artist's page doesn't open
+            let items = self.artist_songs(artist).await.unwrap_or_default();
+            return Ok(SearchResult { items, continuation: Some(next.to_string()).filter(|n| !n.is_empty()) });
+        }
         let response = self
             .post(
                 "search",

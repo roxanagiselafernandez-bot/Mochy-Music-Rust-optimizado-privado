@@ -7,6 +7,7 @@ use crate::ui::{Id, Ui};
 use crate::backend::Playable;
 use mochy_core::library::PlayerSession;
 use mochy_core::link::RemoteView;
+use mochy_core::together::Ask;
 use mochy_core::youtube::models::{NextResult, SongItem, YTItem};
 use std::collections::HashSet;
 
@@ -104,6 +105,9 @@ impl Shell {
             self.toast(format!("Playing on {name}."));
             return;
         }
+        if self.ask_room(Ask::Add(vec![song.clone()])) {
+            return;
+        }
         self.backend.next(&song.id);
         self.play.radio = Some(Radio { seed: song.id.clone(), continuation: None });
         self.play.more_pending = true;
@@ -145,7 +149,7 @@ impl Shell {
 
     // plays a list directly on this computer (used locally and when a paired phone steers this computer)
     pub(crate) fn play_list_local(&mut self, songs: Vec<SongItem>, index: usize) {
-        if songs.is_empty() {
+        if songs.is_empty() || (self.together.listens() && self.ask_room(Ask::Add(songs.iter().skip(index).cloned().collect()))) {
             return;
         }
         let keep_shuffle = pref_bool(&self.settings, &["playback", "persistentShuffle"], false);
@@ -171,6 +175,9 @@ impl Shell {
         if self.steer.is_some() {
             return self.backend.link_remote_play(vec![song], 0, 0.0, "next", None);
         }
+        if self.ask_room(Ask::Add(vec![song.clone()])) {
+            return;
+        }
         let at = (self.index + 1).min(self.queue.len());
         self.queue.insert(at, song.clone());
         if let Some(original) = self.unshuffled.as_mut() {
@@ -182,6 +189,9 @@ impl Shell {
         if self.steer.is_some() {
             return self.backend.link_remote_play(vec![song], 0, 0.0, "queue", None);
         }
+        if self.ask_room(Ask::Add(vec![song.clone()])) {
+            return;
+        }
         self.queue.push(song.clone());
         if let Some(original) = self.unshuffled.as_mut() {
             original.push(song);
@@ -191,7 +201,7 @@ impl Shell {
     // moves a song that's still to come to another spot after the playing one, and turning shuffle off still brings back the order it had
     pub(crate) fn move_in_queue(&mut self, from: usize, to: usize) {
         // the phone has no way to be told a new order, so its queue stays as it is
-        if self.steer.is_some() {
+        if self.steer.is_some() || self.not_my_queue() {
             return;
         }
         let after = self.index + 1;
@@ -204,7 +214,7 @@ impl Shell {
 
     // forgets what already played, so the playing song sits at the top
     pub(crate) fn clear_history(&mut self) {
-        if self.index == 0 || self.steer.is_some() {
+        if self.index == 0 || self.steer.is_some() || self.not_my_queue() {
             return;
         }
         let played: Vec<SongItem> = self.queue.drain(..self.index).collect();
@@ -226,7 +236,7 @@ impl Shell {
             }
             return;
         }
-        if at >= self.queue.len() || at == self.index {
+        if self.not_my_queue() || at >= self.queue.len() || at == self.index {
             return;
         }
         let gone = self.queue.remove(at);
@@ -246,6 +256,9 @@ impl Shell {
         if self.steer.is_some() {
             return self.pick(song);
         }
+        if self.not_my_queue() {
+            return;
+        }
         self.backend.next(&song.id);
         self.play.radio = Some(Radio { seed: song.id.clone(), continuation: None });
         self.play.more_pending = true;
@@ -257,7 +270,7 @@ impl Shell {
 
     // shuffles what's after the current song so it keeps playing, and turning it off puts the queue back in order
     pub(crate) fn set_shuffle(&mut self, on: bool) {
-        if on == self.shuffle {
+        if on == self.shuffle || self.not_my_queue() {
             return;
         }
         // the steered phone shuffles its own queue, and the button shows its answer
@@ -278,6 +291,9 @@ impl Shell {
 
     // the one song over and over or not, here or on the steered phone
     pub(crate) fn toggle_repeat(&mut self) {
+        if self.not_my_queue() {
+            return;
+        }
         self.repeat = !self.repeat;
         if self.steer.is_some() {
             return self.backend.link_remote_set("repeat", serde_json::json!(if self.repeat { 1 } else { 0 }));
@@ -329,6 +345,10 @@ impl Shell {
             self.play.want_now = Some(song.id.clone());
         }
         self.play.queued_id = None;
+        self.hold_for_room(&song);
+        if promoted && self.together.starts_silent() {
+            self.player.set_paused(true);
+        }
         self.begin_song(song);
     }
 
@@ -402,6 +422,9 @@ impl Shell {
             self.start_index(self.index, true);
             return;
         }
+        if self.ask_room(Ask::Play(true)) {
+            return;
+        }
         if self.player.paused() {
             self.player.set_paused(false);
             self.push_player_mirror(true);
@@ -416,7 +439,11 @@ impl Shell {
             }
             return;
         }
-        if self.current.is_none() || self.player.paused() {
+        // one still waiting for the room is silent already, and now it stays that way
+        if self.together.drop_hold() {
+            return self.push_player_mirror(true);
+        }
+        if self.current.is_none() || self.player.paused() || self.ask_room(Ask::Play(false)) {
             return;
         }
         self.player.set_paused(true);
@@ -451,6 +478,9 @@ impl Shell {
         if self.steered().is_some() {
             return self.backend.link_remote_command("next", None);
         }
+        if self.ask_room(Ask::Next) {
+            return;
+        }
         if self.index + 1 < self.queue.len() {
             self.play_index(self.index + 1);
         } else if autoplay_enabled(&self.settings) && self.current.is_some() {
@@ -463,6 +493,9 @@ impl Shell {
         if self.steered().is_some() {
             return self.backend.link_remote_command("previous", None);
         }
+        if self.ask_room(Ask::Previous) {
+            return;
+        }
         if self.player.position() > RESTART_AFTER || self.index == 0 {
             self.seek_here(0.0);
         } else {
@@ -474,7 +507,7 @@ impl Shell {
         if let Some(remote) = self.steered() {
             return remote.playing;
         }
-        self.current.is_some() && !self.player.paused() && (self.player.has_song() || self.play.want_now.is_some())
+        self.current.is_some() && (!self.player.paused() || self.together.holding()) && (self.player.has_song() || self.play.want_now.is_some())
     }
 
     // a song picked here is still on its way, and never after a stop or while a phone is steered, or the pill would redraw every frame forever
@@ -540,6 +573,9 @@ impl Shell {
         if self.steered().is_some() {
             return self.backend.link_remote_command("seek", Some(to));
         }
+        if self.ask_room(Ask::Seek(to)) {
+            return;
+        }
         self.seek_here(to);
     }
 
@@ -560,7 +596,12 @@ impl Shell {
                     self.backend.link_remote_queue("jump", spot);
                 }
             }
-            None => self.play_index(row),
+            None => {
+                let Some(song) = self.queue.get(row).map(|s| s.id.clone()) else { return };
+                if !self.ask_room(Ask::Jump(song)) {
+                    self.play_index(row);
+                }
+            }
         }
     }
 
@@ -574,6 +615,10 @@ impl Shell {
                     let duration = song.duration.or(listed(self)).unwrap_or(0.0);
                     self.stream_meta = Some(song.meta);
                     self.player.load(song.buffer, duration, loudness);
+                    // the room says when it starts
+                    if self.together.starts_silent() {
+                        self.player.set_paused(true);
+                    }
                     // a song restored from last time carries on from the second it was left at
                     if let Some((_, at)) = self.play.seek_on_load.take_if(|(id, _)| *id == song_id) {
                         self.player.seek(at);
@@ -605,7 +650,7 @@ impl Shell {
     pub(crate) fn accept_next(&mut self, song_id: String, result: Result<NextResult, String>) {
         self.play.more_pending = false;
         let Ok(next) = result else { return };
-        if self.queue.len() != 1 || self.queue[0].id != song_id || next.items.len() < 2 {
+        if self.together.listens() || self.queue.len() != 1 || self.queue[0].id != song_id || next.items.len() < 2 {
             return;
         }
         self.play.radio = Some(Radio { seed: song_id.clone(), continuation: next.continuation.clone() });
@@ -622,6 +667,9 @@ impl Shell {
     pub(crate) fn accept_more(&mut self, seed: String, result: Result<NextResult, String>) {
         self.play.more_pending = false;
         let resume = std::mem::take(&mut self.play.resume_on_more);
+        if self.together.listens() {
+            return;
+        }
         let next = match result {
             Ok(next) => next,
             Err(_) => {
@@ -655,7 +703,7 @@ impl Shell {
     }
 
     fn ask_more(&mut self) {
-        if self.play.more_pending || self.play.misses >= AUTOPLAY_MISSES {
+        if self.together.listens() || self.play.more_pending || self.play.misses >= AUTOPLAY_MISSES {
             return;
         }
         let (seed, continuation) = match &self.play.radio {
@@ -717,10 +765,15 @@ impl Shell {
     pub(crate) fn tick_playback(&mut self, now: f32) {
         self.player.keep_output_alive();
         self.keep_session(now);
+        super::together::tick(self, now);
         if self.sleep_timer.tick() {
             if self.steered().is_some() {
                 self.backend.link_remote_command("pause", None);
             } else {
+                // the room plays on for the others
+                if self.together.listens() {
+                    super::together::leave(self);
+                }
                 self.player.set_paused(true);
                 self.push_player_mirror(true);
             }
@@ -730,7 +783,7 @@ impl Shell {
         if self.steer.is_some() {
             return;
         }
-        self.player.set_crossfade(if self.repeat || self.sleep_timer.is_end_of_song() { 0.0 } else { crossfade_secs(&self.settings) });
+        self.player.set_crossfade(if self.repeat || self.sleep_timer.is_end_of_song() { 0.0 } else { self.together.crossfade().unwrap_or_else(|| crossfade_secs(&self.settings)) });
         if let Some(message) = self.player.error() {
             if self.reported.as_deref() != Some(message.as_str()) {
                 self.reported = Some(message.clone());
@@ -760,8 +813,9 @@ impl Shell {
             } else if self.repeat {
                 self.seek_here(0.0);
             } else if self.index + 1 < self.queue.len() {
-                self.next();
-            } else if autoplay_enabled(&self.settings) {
+                // a guest moves on by itself too, a moment before or after the leader
+                self.play_index(self.index + 1);
+            } else if autoplay_enabled(&self.settings) && !self.together.listens() {
                 self.play.resume_on_more = true;
                 self.ask_more();
             } else {
@@ -821,7 +875,7 @@ impl Shell {
     // a song that's meant to be playing but hasn't moved for the skip timeout counts as failed
     fn watch_stall(&mut self, now: f32) {
         // a song waiting on the sound output after a switch has its own retries, so it isn't skipped as a stuck download
-        if !self.playing() || self.player.error().is_some() || self.player.output_stalled() || self.player.speaker_idle() {
+        if !self.playing() || self.player.error().is_some() || self.player.output_stalled() || self.player.speaker_idle() || (self.together.holding() && self.player.has_song()) {
             self.play.stall = None;
             return;
         }
@@ -857,7 +911,7 @@ impl Shell {
         // a run of failures is bigger than any one song, so playback stops here instead of skipping through the whole queue
         let in_a_row = self.play.failures >= FAILURES_BEFORE_STOP;
         // a broken sound output fails every song the same way, so skipping ahead would only fail through the whole queue
-        let auto_skip = !in_a_row && !pref_bool(&self.settings, &["playback", "disableAutoSkip"], false) && !is_output_error(&message);
+        let auto_skip = !in_a_row && !self.together.listens() && !pref_bool(&self.settings, &["playback", "disableAutoSkip"], false) && !is_output_error(&message);
         self.alert_song = Some(self.index);
         if auto_skip && self.index + 1 < self.queue.len() {
             let failed = self.index;

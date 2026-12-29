@@ -160,6 +160,8 @@ pub struct Player {
     volume: f32,
     eq: eq::EqSettings,
     lab: lab::Lab,
+    // the speed a room plays at, in place of the lab's while in one
+    follow: Option<(f32, f32)>,
     device_checked: Instant,
     // the speaker's beat count last seen and when it last moved
     heard: (u64, Instant),
@@ -187,6 +189,7 @@ impl Player {
             volume: 1.0,
             eq: eq::EqSettings::default(),
             lab: lab::Lab::default(),
+            follow: None,
             device_checked: Instant::now(),
             heard: (0, Instant::now()),
             preferred: None,
@@ -323,7 +326,33 @@ impl Player {
     pub fn set_lab(&mut self, settings: lab::Lab) {
         self.shared.set_lab(&settings);
         self.lab = settings;
+        self.follow_speed(&self.shared);
         self.set_volume(self.volume);
+    }
+
+    // plays at a room's speed and pitch, tempo and ratio like lab::Playback::rates, and none goes back to the lab's
+    pub fn set_follow(&mut self, rates: Option<(f32, f32)>) {
+        if self.follow == rates {
+            return;
+        }
+        self.follow = rates;
+        match rates {
+            Some(_) => self.follow_speed(&self.shared),
+            None => self.shared.set_lab(&self.lab),
+        }
+    }
+
+    fn follow_speed(&self, shared: &Shared) {
+        if let Some((tempo, ratio)) = self.follow {
+            // a hair off one keeps the resampler running, since turning it off and on again would click
+            let ratio = if ratio == 1.0 { 1.0 + f32::EPSILON } else { ratio };
+            shared.tempo.store(tempo.to_bits(), Ordering::Release);
+            shared.ratio.store(ratio.to_bits(), Ordering::Release);
+        }
+    }
+
+    pub fn rates(&self) -> (f32, f32) {
+        self.lab.playback.rates()
     }
 
     /// Where the 8d is in its turn, in radians: 0 ahead, a quarter turn to the right.
@@ -504,6 +533,7 @@ impl Player {
         fresh.crossfade_ms.store(self.shared.crossfade_ms.load(Ordering::Acquire), Ordering::Release);
         fresh.eq.set(self.eq.clone());
         fresh.set_lab(&self.lab);
+        self.follow_speed(&fresh);
         fresh
     }
 

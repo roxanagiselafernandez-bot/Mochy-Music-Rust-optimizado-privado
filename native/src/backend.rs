@@ -363,6 +363,7 @@ enum Request {
 pub type Wake = Arc<dyn Fn() + Send + Sync>;
 
 pub struct Backend {
+    pub wake: Wake,
     requests: tokio::sync::mpsc::UnboundedSender<Request>,
     discord: Discord,
     replies: mpsc::Receiver<Reply>,
@@ -387,6 +388,7 @@ impl Backend {
         let (link_outgoing, link_replies) = mpsc::channel();
         let (mcp_tx, mcp_commands) = mpsc::channel();
         let req_loop = requests.clone();
+        let bell = wake.clone();
         std::thread::Builder::new()
             .name("mochy-backend".into())
             .spawn(move || {
@@ -1349,7 +1351,7 @@ impl Backend {
             })
             .map_err(|e| format!("Couldn't start the background worker ({e})."))?;
         let discord = Discord::start(option_env!("DISCORD_CLIENT_ID").unwrap_or_default().to_string());
-        Ok(Self { requests, discord, replies, library_replies, link_replies, mcp_commands })
+        Ok(Self { wake: bell, requests, discord, replies, library_replies, link_replies, mcp_commands })
     }
 
     pub fn home(&self) {

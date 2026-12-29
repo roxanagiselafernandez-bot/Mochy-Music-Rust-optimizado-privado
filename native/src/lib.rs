@@ -1952,6 +1952,11 @@ fn headless(args: &[String], gpu_prefs: &gfx::GpuPrefs) -> Result<(), String> {
         }
         draw(&mut ui, &mut shell, time - 1.5);
     }
+    // --together 'Name,Other' opens the listen-together sheet, with the people when there are any
+    if flag("--together") {
+        let people = value("--together").filter(|v| !v.starts_with("--")).map(|v| v.split(',').collect::<Vec<_>>()).unwrap_or_default();
+        shell.snapshot_together(&people);
+    }
     // --import opens the playlist importer, and --import <spotify link> also runs it to the report
     if flag("--import") {
         shell.snapshot_import(value("--import").filter(|v| !v.starts_with("--")).map(String::as_str));

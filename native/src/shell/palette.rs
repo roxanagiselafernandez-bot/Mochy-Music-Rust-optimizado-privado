@@ -30,6 +30,7 @@ enum Command {
     NewPlaylist,
     NewSmartPlaylist,
     ImportPlaylist,
+    Together,
     OpenPlaylist { id: String, name: String },
     Search(String),
 }
@@ -98,6 +99,7 @@ fn entries(shell: &Shell) -> Vec<Entry> {
         ("New playlist", "", Command::NewPlaylist),
         ("New smart playlist", "", Command::NewSmartPlaylist),
         ("Import a playlist (Spotify / YouTube / CSV)", "", Command::ImportPlaylist),
+        ("Listen together", "", Command::Together),
     ];
     let mut list: Vec<Entry> = fixed.into_iter().map(|(label, hint, command)| Entry { label: crate::i18n::tr_str(label).to_string(), hint, command }).collect();
     if let Some(snap) = shell.library.snapshot() {
@@ -145,6 +147,7 @@ fn run(shell: &mut Shell, command: Command) {
         Command::NewPlaylist => playlist_form::open_new(shell, Vec::new()),
         Command::NewSmartPlaylist => smart_form::open(shell),
         Command::ImportPlaylist => shell.import_sheet.open(),
+        Command::Together => shell.together.open(),
         Command::OpenPlaylist { id, name } => {
             shell.tab = Tab::Library;
             shell.open(Opened { id: CollectionId::Playlist(id), title: name, cover: None }, None);

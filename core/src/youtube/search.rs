@@ -296,13 +296,21 @@ pub fn is_by(song: &SongItem, artist: &str) -> bool {
 // official songs and fan uploads in one list, best match first, without the uploads that only repeat an official song
 pub fn merge_songs(official: Vec<Candidate>, uploads: Vec<Candidate>, query: &str) -> Vec<Candidate> {
     let q_words = search_words(query);
-    let titles: Vec<String> = official.iter().map(|c| core_title_words(c.item.title()).concat()).filter(|t| t.chars().count() >= 6).collect();
+    let songs: Vec<(String, String)> = official
+        .iter()
+        .filter_map(|c| c.item.song())
+        .map(|s| (core_title_words(&s.title).concat(), s.artists.first().map(|a| search_words(&a.name).concat()).unwrap_or_default()))
+        .filter(|(title, artist)| title.chars().count() >= 6 && !artist.is_empty())
+        .collect();
+    // the title alone isn't enough: somebody else's song called wifiskeleton would hide every upload of wifiskeleton's
+    let repeats = |s: &SongItem| {
+        let title = search_words(&s.title).concat();
+        let uploader = search_words(&s.artist_names()).concat();
+        songs.iter().any(|(song, artist)| if title.contains(artist) { title.replacen(artist, " ", 1).contains(song) } else { uploader.contains(artist) && title.contains(song) })
+    };
     let wants_variant = q_words.iter().any(|w| VARIANT_WORDS.contains(&w.as_str()));
     let mut all = official;
-    all.extend(uploads.into_iter().filter(|c| {
-        let title = search_words(c.item.title()).concat();
-        wants_variant || !titles.iter().any(|t| title.contains(t))
-    }));
+    all.extend(uploads.into_iter().filter(|c| wants_variant || !c.item.song().is_some_and(repeats)));
     let mut all = dedup_candidates(all);
     rank_songs(&mut all, query);
     all
@@ -410,6 +418,10 @@ pub fn score_candidate(
             } else if is_ugc {
                 // an upload with every word typed is likely a song that never came out, so it goes above official ones that only share the artist
                 score -= if matched == q_words.len() { 20 } else { 75 };
+                // (sorta fixed), [legendado] and the like are someone's own take on it
+                if title_words.len() > core_words.len() {
+                    score -= 20;
+                }
             }
             // penalize unrequested covers, remixes, live, karaoke, sped up or fan uploads
             for tw in &title_words {
@@ -693,6 +705,9 @@ mod tests {
         ];
         let found = merge_songs(official.clone(), uploads.clone(), "wi-fi skeleton emily looked so hot in her room");
         assert_eq!(found.iter().map(|c| c.item.id()).collect::<Vec<_>>(), ["song-d", "song-a", "song-b"]);
+        // a song that only happens to be called like the artist hides nothing
+        let namesake = vec![at(song("e", "wifiskeleton", "OneOTwo's Vault", "MUSIC_VIDEO_TYPE_ATV"), 0), at(song("f", "wifiskeleton", "wifiskeleton", "MUSIC_VIDEO_TYPE_ATV"), 1)];
+        assert!(merge_songs(namesake, uploads.clone(), "wifiskeleton emily looked so hot in her room").iter().any(|c| c.item.id() == "song-d"));
         // someone after the lyrics video still gets it
         assert!(merge_songs(official, uploads, "wifiskeleton nope lyrics").iter().any(|c| c.item.id() == "song-c"));
         let YTItem::Song(s) = song("d", "wifiskeleton - emily", "fan", "x") else { unreachable!() };
@@ -815,6 +830,7 @@ mod tests {
         assert!(!songs_page.items.is_empty());
         if let Some(tok) = songs_page.continuation {
             let page2 = yt.search_continuation(&tok).await.unwrap();
+            println!("  second page: {} songs", page2.items.len());
             println!("=== SONGS PAGE 2: count={} ===", page2.items.len());
             assert!(!page2.items.is_empty());
         }
