@@ -411,6 +411,14 @@ impl Backend {
                     let downloads = Arc::new(tokio::sync::Mutex::new(Downloads::load(&library.data_dir())));
                     let downloads_ready = Arc::new(tokio::sync::Notify::new());
                     tokio::spawn(download_worker(innertube.clone(), downloads.clone(), downloads_ready.clone(), outgoing.clone(), wake.clone()));
+                    // the songs heard most are kept on this computer, so they play without a connection
+                    let (kept, queue, ready) = (library.clone(), downloads.clone(), downloads_ready.clone());
+                    tokio::spawn(async move {
+                        let top = kept.most_played(OFFLINE_SONGS).await;
+                        if queue.lock().await.enqueue(&top) > 0 {
+                            ready.notify_one();
+                        }
+                    });
                     // caps concurrent mood category cover prefetches to avoid YouTube rate-limiting
                     let mood_gate = Arc::new(tokio::sync::Semaphore::new(3));
 
@@ -2124,6 +2132,9 @@ fn play_downloaded(song: &SongItem, file: PathBuf) -> Result<Playable, String> {
     let meta = StreamMeta { provider: "Downloaded".into(), codec: codec.into(), file_size: Some(buffer.len()), media_id: song.id.clone(), ..StreamMeta::default() };
     Ok(Playable { buffer, duration: song.duration.map(|d| d as f64), loudness_db: None, meta })
 }
+
+// shortcut: a fixed count and no switch, about 200 MB; make it a setting if disk or data ever matter
+const OFFLINE_SONGS: usize = 50;
 
 // one song at a time from the queue, each one carried on from its last byte until it's whole or given up on
 async fn download_worker(innertube: Arc<InnerTube>, queue: Arc<tokio::sync::Mutex<Downloads>>, ready: Arc<tokio::sync::Notify>, out: mpsc::Sender<Reply>, wake: Wake) {

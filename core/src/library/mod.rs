@@ -408,6 +408,9 @@ pub struct LibrarySnapshot {
     pub device_playlists: Vec<PlaylistSummary>,
     #[serde(default)]
     pub lyrics_offsets: HashMap<String, i32>,
+    // saved on this computer, so they play without a connection
+    #[serde(default)]
+    pub offline_songs: Vec<SongItem>,
 }
 
 // what someone did to one of the playlists here, for the ones shared with friends
@@ -417,6 +420,39 @@ pub enum PlaylistChange {
     Removed { id: String, song_id: String },
     Renamed { id: String, name: String },
     Deleted(String),
+}
+
+const BACKUP_DAYS: usize = 7;
+
+fn play_counts(events: &[PlayEvent]) -> HashMap<&str, usize> {
+    let mut plays = HashMap::new();
+    for e in events {
+        *plays.entry(e.song_id.as_str()).or_insert(0) += 1;
+    }
+    plays
+}
+
+// the stored library, copied once a day. one that no longer reads is set aside and the newest copy takes its place,
+// so it's never saved over with an empty one
+fn load_store(path: &std::path::Path) -> StoreData {
+    let read = |p: &std::path::Path| fs::read_to_string(p).ok().and_then(|s| serde_json::from_str::<StoreData>(&s).ok());
+    let dir = path.with_file_name("Backups");
+    let mut copies: Vec<PathBuf> = fs::read_dir(&dir).into_iter().flatten().flatten().map(|e| e.path()).collect();
+    copies.sort();
+    if let Some(data) = read(path) {
+        let today = dir.join(format!("Library-{}.json", Local::now().format("%Y-%m-%d")));
+        if !copies.contains(&today) && fs::create_dir_all(&dir).is_ok() && fs::copy(path, &today).is_ok() {
+            copies.push(today);
+            for old in copies.iter().rev().skip(BACKUP_DAYS) {
+                let _ = fs::remove_file(old);
+            }
+        }
+        return data;
+    }
+    if path.exists() {
+        let _ = fs::rename(path, path.with_extension(format!("broken-{}.json", Local::now().timestamp())));
+    }
+    copies.iter().rev().find_map(|p| read(p)).unwrap_or_default()
 }
 
 pub struct Library {
@@ -434,10 +470,7 @@ impl Library {
 
     // opens a library at a specific path without touching the user's real store
     pub fn open(path: PathBuf) -> Arc<Self> {
-        let data: StoreData = fs::read_to_string(&path)
-            .ok()
-            .and_then(|s| serde_json::from_str(&s).ok())
-            .unwrap_or_default();
+        let data = load_store(&path);
 
         Arc::new(Self {
             path,
@@ -550,7 +583,8 @@ impl Library {
         }
         if let Ok(json) = serde_json::to_string_pretty(store) {
             // swap through a temp file so another app reading the library never sees half a write
-            let tmp = self.path.with_extension("json.tmp");
+            // one temp file per process, two writing the same one leaves a file that doesn't read
+            let tmp = self.path.with_extension(format!("json.{}.tmp", std::process::id()));
             if fs::write(&tmp, &json).is_ok() && fs::rename(&tmp, &self.path).is_ok() {
                 return;
             }
@@ -1265,8 +1299,20 @@ impl Library {
         Ok(self.snapshot().await)
     }
 
+    // the youtube songs heard most, the ones worth keeping for when there's no connection
+    pub async fn most_played(&self, limit: usize) -> Vec<SongItem> {
+        let store = self.data.read().await;
+        let plays = play_counts(&store.events);
+        let mut songs: Vec<&SongItem> = store.songs.values().map(|s| &s.item).filter(|s| s.source.is_none() && plays.contains_key(s.id.as_str())).collect();
+        songs.sort_by(|a, b| plays[b.id.as_str()].cmp(&plays[a.id.as_str()]).then_with(|| a.id.cmp(&b.id)));
+        songs.into_iter().take(limit).cloned().collect()
+    }
+
     pub async fn snapshot(&self) -> LibrarySnapshot {
         let store = self.data.read().await;
+        let plays = play_counts(&store.events);
+        let mut offline_songs = crate::downloads::Downloads::load(&self.data_dir()).done_songs();
+        offline_songs.sort_by_key(|s| std::cmp::Reverse(plays.get(s.id.as_str()).copied().unwrap_or(0)));
         let now = Self::now_ms();
 
         // liked songs, newest first
@@ -1494,6 +1540,7 @@ impl Library {
             gacha_pool,
             recap,
             device_playlists,
+            offline_songs,
             lyrics_offsets: store.lyrics_offsets.clone(),
         }
     }
@@ -1879,5 +1926,37 @@ mod tests {
             assert_eq!(recap.minutes, 5);
         }
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    fn folder(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("mochy-{name}-{}-{}", std::process::id(), Library::now_ms()));
+        fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    fn item(id: &str, source: Option<&str>) -> SongItem {
+        serde_json::from_value(serde_json::json!({ "id": id, "title": id, "artists": [], "thumbnail": "", "source": source })).unwrap()
+    }
+
+    #[tokio::test]
+    async fn a_broken_file_is_set_aside_and_the_daily_copy_comes_back() {
+        let path = folder("broken").join("Library.json");
+        Library::open(path.clone()).record_play(item("a", None), 1).await;
+        drop(Library::open(path.clone()));
+        fs::write(&path, "{\"songs\": {}}}}").unwrap();
+        let back = Library::open(path.clone());
+        assert_eq!(back.data.read().await.events.len(), 1);
+        let kept = fs::read_dir(path.parent().unwrap()).unwrap().flatten();
+        assert!(kept.into_iter().any(|e| e.file_name().to_string_lossy().contains("broken")));
+    }
+
+    #[tokio::test]
+    async fn most_played_goes_by_listens_and_leaves_local_files_out() {
+        let lib = Library::open(folder("top").join("Library.json"));
+        for (n, id) in ["a", "b", "b", "c", "c", "c"].into_iter().enumerate() {
+            lib.record_play(item(id, (id == "c").then_some("local")), n as i64).await;
+        }
+        let ids: Vec<String> = lib.most_played(1).await.into_iter().map(|s| s.id).collect();
+        assert_eq!(ids, ["b"]);
     }
 }

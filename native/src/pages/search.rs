@@ -1394,6 +1394,7 @@ mod tests {
             gacha_pool: vec![],
             recap: MonthRecap { month_label: String::new(), plays: 0, minutes: 0, top_songs: vec![], top_artists: vec![] },
             device_playlists: vec![],
+            offline_songs: vec![],
             lyrics_offsets: std::collections::HashMap::new(),
         }
     }

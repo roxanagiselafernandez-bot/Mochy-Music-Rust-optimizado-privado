@@ -66,7 +66,7 @@ pub enum LibraryAction {
 }
 
 // the chips along the top, the phone's library tabs
-pub const FILTERS: [&str; 5] = ["All", "Playlists", "Liked", "History", "From devices"];
+pub const FILTERS: [&str; 6] = ["All", "Playlists", "Liked", "History", "From devices", "Offline"];
 
 #[derive(Default)]
 pub struct LibraryPage {
@@ -325,6 +325,27 @@ impl LibraryPage {
                     page = page.child(text("What you play shows up here.", font(14.0, TEXT_TERTIARY)).margin(18.0, 0.0, 0.0, 4.0));
                 }
             }
+            5 => {
+                if ui.clicked(id("lib-offline-play")) && !snap.offline_songs.is_empty() {
+                    action = LibraryAction::Play(snap.offline_songs.clone(), 0);
+                }
+                let play = row()
+                    .id(id("lib-offline-play"))
+                    .self_start()
+                    .h(34.0)
+                    .px(16.0)
+                    .gap(7.0)
+                    .radius(17.0)
+                    .align_center()
+                    .bg(ACCENT)
+                    .margin(18.0, 0.0, 12.0, 0.0)
+                    .child(icon("play", 12.0, ACCENT_INK))
+                    .child(text("Play all", bold(13.0, ACCENT_INK)));
+                page = page.child_if(!snap.offline_songs.is_empty(), || play).child(song_list(ui, covers, &snap.offline_songs, 200, width, "lib-offline", "lib-offline-more", &mut action));
+                if snap.offline_songs.is_empty() {
+                    page = page.child(text("The songs you play most are saved here, to listen without internet.", font(14.0, TEXT_TERTIARY)).margin(18.0, 0.0, 0.0, 0.0));
+                }
+            }
             _ => {
                 let mut remote = row().wrap().align_start().gap(TILE_GAP).margin(18.0, 0.0, 0.0, 0.0);
                 for (i, playlist) in snap.device_playlists.iter().enumerate() {
@@ -403,6 +424,7 @@ fn category_cards<'a>(ui: &mut Ui, covers: &mut Covers<'_>, snap: &'a LibrarySna
         ("libraryFilled", "Playlists", own, lists(&snap.playlists), 1),
         ("clock", "Played lately", snap.recent_songs.len(), songs(&snap.recent_songs), 3),
         ("phone", "From devices", snap.device_playlists.len(), lists(&snap.device_playlists), 4),
+        ("download", "Offline", snap.offline_songs.len(), songs(&snap.offline_songs), 5),
     ];
     let mut grid = row().w_full().gap(10.0).wrap();
     for (k, (glyph, title, count, art, filter)) in cards.into_iter().enumerate() {

@@ -115,6 +115,11 @@ impl Downloads {
         })
     }
 
+    // the songs saved whole on this computer
+    pub fn done_songs(&self) -> Vec<SongItem> {
+        self.jobs.iter().filter(|j| self.file_of(&j.song.id).is_some()).map(|j| j.song.clone()).collect()
+    }
+
     pub fn summary(&self) -> Summary {
         let mut s = Summary::default();
         for job in &self.jobs {

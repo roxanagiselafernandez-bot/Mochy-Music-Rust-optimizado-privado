@@ -468,6 +468,7 @@ const ES: &[(&str, &str)] = &[
     ("Previous", "Anterior"),
     ("Shuffle", "Aleatorio"),
     ("Play all", "Reproducir todo"),
+    ("The songs you play most are saved here, to listen without internet.", "Las canciones que más escuchás se guardan acá, para oírlas sin internet."),
     ("Play next", "Reproducir después"),
     ("Add to queue", "Agregar a la cola"),
     ("Remove from queue", "Quitar de la cola"),
