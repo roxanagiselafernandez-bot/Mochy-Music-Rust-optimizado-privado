@@ -1,9 +1,10 @@
 // a room where up to six computers hear the same songs at the same moment. whoever makes it leads: the others connect straight to that computer,
 // measure how far apart the two clocks are, and are told which song is on and where it was at which instant. nobody needs an account or a server of ours
 
+use crate::friends::{Identity, Proof};
 use crate::youtube::models::SongItem;
 use iroh::endpoint::{presets, Connection, RecvStream, SendStream};
-use iroh::{Endpoint, SecretKey};
+use iroh::{Endpoint, EndpointId, SecretKey};
 use ring::rand::{SecureRandom, SystemRandom};
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use std::collections::VecDeque;
@@ -80,8 +81,8 @@ pub enum News {
     /// the room is up and friends can come in with its code
     Open,
     Joined { host: String },
-    /// everyone in the room, the leader first, and whether guests may use the controls
-    People { names: Vec<String>, shared: bool },
+    /// everyone in the room, the leader first, who each one is when their version says so, and whether guests may use the controls
+    People { names: Vec<String>, ids: Vec<Option<String>>, shared: bool },
     Queue(Vec<SongItem>),
     Now(Now),
     Asked { by: String, ask: Ask },
@@ -93,9 +94,19 @@ pub enum News {
 
 #[derive(Serialize, Deserialize)]
 enum ToGuest {
-    Welcome { host: String },
+    // gena.9 neither sends nor reads who someone is
+    Welcome {
+        host: String,
+        #[serde(default)]
+        friend: Option<Proof>,
+    },
     Full,
-    People { names: Vec<String>, shared: bool },
+    People {
+        names: Vec<String>,
+        #[serde(default)]
+        ids: Vec<Option<String>>,
+        shared: bool,
+    },
     Queue(Vec<SongItem>),
     Now(Now),
     Pong { sent: i64, at: i64 },
@@ -104,7 +115,12 @@ enum ToGuest {
 
 #[derive(Serialize, Deserialize)]
 enum ToHost {
-    Hello { name: String, member: u64 },
+    Hello {
+        name: String,
+        member: u64,
+        #[serde(default)]
+        friend: Option<Proof>,
+    },
     Ping { sent: i64 },
     Ask(Ask),
     Ready(String),
@@ -160,16 +176,16 @@ pub struct Room {
 }
 
 impl Room {
-    pub fn host(name: &str, wake: Arc<dyn Fn() + Send + Sync>) -> Result<Self, String> {
+    pub fn host(name: &str, me: Option<Identity>, wake: Arc<dyn Fn() + Send + Sync>) -> Result<Self, String> {
         let code = new_code()?;
         let (name, key) = (tidy_name(name), key_of(&code));
-        Self::start(code, true, wake, move |orders, out, clock| lead(name, key, orders, out, clock))
+        Self::start(code, true, wake, move |orders, out, clock| lead(name, key, me, orders, out, clock))
     }
 
-    pub fn join(code: &str, name: &str, wake: Arc<dyn Fn() + Send + Sync>) -> Result<Self, String> {
+    pub fn join(code: &str, name: &str, me: Option<Identity>, wake: Arc<dyn Fn() + Send + Sync>) -> Result<Self, String> {
         let code = tidy_code(code).ok_or("That code isn't complete.")?;
         let (name, key) = (tidy_name(name), key_of(&code));
-        Self::start(code, false, wake, move |orders, out, clock| follow(name, key, orders, out, clock))
+        Self::start(code, false, wake, move |orders, out, clock| follow(name, key, me, orders, out, clock))
     }
 
     // a room has its own small runtime, so nothing of it exists while there's no room
@@ -274,14 +290,14 @@ fn key_of(code: &str) -> SecretKey {
     SecretKey::from_bytes(&key)
 }
 
-fn tidy_name(name: &str) -> String {
+pub(crate) fn tidy_name(name: &str) -> String {
     let name: String = name.chars().filter(|c| !c.is_control()).take(MAX_NAME).collect();
     let name = name.trim();
     if name.is_empty() { "Mochy".into() } else { name.into() }
 }
 
 /// A song that came from another computer, none when it can't be a youtube one. Whatever says where a file is gets dropped, so nobody can point this computer at one.
-fn trusted(mut song: SongItem) -> Option<SongItem> {
+pub(crate) fn trusted(mut song: SongItem) -> Option<SongItem> {
     let id_ok = song.id.len() == 11 && song.id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_');
     if !id_ok || song.source.is_some() {
         return None;
@@ -309,17 +325,17 @@ pub fn shareable(queue: &[SongItem], index: usize) -> (Vec<SongItem>, Option<usi
     (songs, at)
 }
 
-async fn write<T: Serialize>(to: &mut SendStream, message: &T) -> Result<(), String> {
+pub(crate) async fn write<T: Serialize>(to: &mut SendStream, message: &T) -> Result<(), String> {
     let body = serde_json::to_vec(message).map_err(|e| e.to_string())?;
     write_raw(to, &body).await
 }
 
-async fn write_raw(to: &mut SendStream, body: &[u8]) -> Result<(), String> {
+pub(crate) async fn write_raw(to: &mut SendStream, body: &[u8]) -> Result<(), String> {
     to.write_all(&(body.len() as u32).to_le_bytes()).await.map_err(|e| e.to_string())?;
     to.write_all(body).await.map_err(|e| e.to_string())
 }
 
-async fn read<T: DeserializeOwned>(from: &mut RecvStream, most: usize) -> Result<T, String> {
+pub(crate) async fn read<T: DeserializeOwned>(from: &mut RecvStream, most: usize) -> Result<T, String> {
     let mut len = [0u8; 4];
     from.read_exact(&mut len).await.map_err(|e| e.to_string())?;
     let len = u32::from_le_bytes(len) as usize;
@@ -331,8 +347,8 @@ async fn read<T: DeserializeOwned>(from: &mut RecvStream, most: usize) -> Result
     serde_json::from_slice(&body).map_err(|e| e.to_string())
 }
 
-async fn endpoint(key: Option<SecretKey>) -> Result<Endpoint, String> {
-    let mut builder = Endpoint::builder(presets::N0).alpns(vec![ALPN.to_vec()]);
+pub(crate) async fn endpoint(key: Option<SecretKey>, alpn: &[u8]) -> Result<Endpoint, String> {
+    let mut builder = Endpoint::builder(presets::N0).alpns(vec![alpn.to_vec()]);
     if let Some(key) = key {
         builder = builder.secret_key(key);
     }
@@ -344,7 +360,7 @@ async fn endpoint(key: Option<SecretKey>) -> Result<Endpoint, String> {
 type Mail = Arc<Vec<u8>>;
 
 enum Door {
-    Knock { member: u64, name: String, mail: UnboundedSender<Mail>, let_in: tokio::sync::oneshot::Sender<Option<u64>> },
+    Knock { member: u64, name: String, line: EndpointId, friend: Option<String>, mail: UnboundedSender<Mail>, let_in: tokio::sync::oneshot::Sender<Option<u64>> },
     Asked { seat: u64, ask: Ask },
     Ready { seat: u64, song: String },
     Left { seat: u64 },
@@ -354,6 +370,7 @@ struct Guest {
     seat: u64,
     member: u64,
     name: String,
+    friend: Option<String>,
     mail: UnboundedSender<Mail>,
 }
 
@@ -361,8 +378,9 @@ fn pack(message: &ToGuest) -> Mail {
     Arc::new(serde_json::to_vec(message).unwrap_or_default())
 }
 
-async fn lead(name: String, key: SecretKey, mut orders: UnboundedReceiver<Order>, out: Out, clock: Arc<Clock>) {
-    let endpoint = match endpoint(Some(key)).await {
+async fn lead(name: String, key: SecretKey, me: Option<Identity>, mut orders: UnboundedReceiver<Order>, out: Out, clock: Arc<Clock>) {
+    let room = key.public();
+    let endpoint = match endpoint(Some(key), ALPN).await {
         Ok(e) => e,
         Err(e) => return out.say(News::Over(e)),
     };
@@ -401,17 +419,17 @@ async fn lead(name: String, key: SecretKey, mut orders: UnboundedReceiver<Order>
                     incoming.refuse();
                     continue;
                 };
-                let (door, clock) = (door.clone(), clock.clone());
+                let (door, clock, room_id) = (door.clone(), clock.clone(), endpoint.id());
                 tokio::spawn(async move {
                     let _room = room;
                     if let Ok(Ok(connection)) = timeout(HELLO_WAIT, incoming).await {
-                        let _ = seat_guest(&connection, door, clock).await;
+                        let _ = seat_guest(&connection, room_id, door, clock).await;
                         connection.close(0u32.into(), b"bye");
                     }
                 });
             },
             Some(what) = at_door.recv() => match what {
-                Door::Knock { member, name: guest, mail, let_in } => {
+                Door::Knock { member, name: guest, line, friend, mail, let_in } => {
                     // someone whose connection dropped takes their own seat back
                     let before = guests.len();
                     guests.retain(|g| g.member != member);
@@ -419,12 +437,12 @@ async fn lead(name: String, key: SecretKey, mut orders: UnboundedReceiver<Order>
                     if guests.len() + 1 >= MAX_PEOPLE {
                         let _ = let_in.send(None);
                     } else {
-                        let _ = mail.send(pack(&ToGuest::Welcome { host: name.clone() }));
+                        let _ = mail.send(pack(&ToGuest::Welcome { host: name.clone(), friend: me.as_ref().map(|me| me.prove(true, room, line)) }));
                         for known in [&queue, &now].into_iter().flatten() {
                             let _ = mail.send(known.clone());
                         }
                         if let_in.send(Some(next_seat)).is_ok() {
-                            guests.push(Guest { seat: next_seat, member, name: guest, mail });
+                            guests.push(Guest { seat: next_seat, member, name: guest, friend, mail });
                             next_seat += 1;
                             people_changed = true;
                         }
@@ -447,8 +465,9 @@ async fn lead(name: String, key: SecretKey, mut orders: UnboundedReceiver<Order>
         }
         if people_changed {
             let names: Vec<String> = std::iter::once(name.clone()).chain(guests.iter().map(|g| g.name.clone())).collect();
-            tell(&guests, &pack(&ToGuest::People { names: names.clone(), shared }));
-            out.say(News::People { names, shared });
+            let ids: Vec<Option<String>> = std::iter::once(me.as_ref().map(Identity::id)).chain(guests.iter().map(|g| g.friend.clone())).collect();
+            tell(&guests, &pack(&ToGuest::People { names: names.clone(), ids: ids.clone(), shared }));
+            out.say(News::People { names, ids, shared });
         }
     }
     tell(&guests, &pack(&ToGuest::Over));
@@ -476,13 +495,15 @@ fn allowed(ask: Ask, shared: bool) -> Option<Ask> {
     }
 }
 
-async fn seat_guest(connection: &Connection, door: UnboundedSender<Door>, clock: Arc<Clock>) -> Result<(), String> {
+async fn seat_guest(connection: &Connection, room: EndpointId, door: UnboundedSender<Door>, clock: Arc<Clock>) -> Result<(), String> {
     let (mut send, mut recv) = timeout(HELLO_WAIT, connection.accept_bi()).await.map_err(|e| e.to_string())?.map_err(|e| e.to_string())?;
     let hello = timeout(HELLO_WAIT, read::<ToHost>(&mut recv, MAX_FROM_GUEST)).await.map_err(|e| e.to_string())??;
-    let ToHost::Hello { name, member } = hello else { return Err("no hello".into()) };
+    let ToHost::Hello { name, member, friend } = hello else { return Err("no hello".into()) };
+    let line = connection.remote_id();
+    let friend = friend.and_then(|p| p.check(false, room, line));
     let (mail, mut letters) = unbounded_channel::<Mail>();
     let (let_in, answer) = tokio::sync::oneshot::channel();
-    door.send(Door::Knock { member, name: tidy_name(&name), mail: mail.clone(), let_in }).map_err(|e| e.to_string())?;
+    door.send(Door::Knock { member, name: tidy_name(&name), line, friend, mail: mail.clone(), let_in }).map_err(|e| e.to_string())?;
     let Some(seat) = answer.await.map_err(|e| e.to_string())? else {
         write(&mut send, &ToGuest::Full).await?;
         // the guest hangs up once it has read that
@@ -528,14 +549,16 @@ enum Ended {
     Lost { was_in: bool },
 }
 
-async fn follow(name: String, key: SecretKey, mut orders: UnboundedReceiver<Order>, out: Out, clock: Arc<Clock>) {
-    let endpoint = match endpoint(None).await {
+async fn follow(name: String, key: SecretKey, me: Option<Identity>, mut orders: UnboundedReceiver<Order>, out: Out, clock: Arc<Clock>) {
+    let endpoint = match endpoint(None, ALPN).await {
         Ok(e) => e,
         Err(e) => return out.say(News::Over(e)),
     };
     let mut member = [0u8; 8];
     let _ = SystemRandom::new().fill(&mut member);
     let (host, member) = (key.public(), u64::from_le_bytes(member));
+    let friend = me.as_ref().map(|me| me.prove(false, host, endpoint.id()));
+    let hello = ToHost::Hello { name, member, friend };
     let mut knocks = 0;
     let mut lost_at: Option<Instant> = None;
     let farewell = loop {
@@ -545,7 +568,7 @@ async fn follow(name: String, key: SecretKey, mut orders: UnboundedReceiver<Orde
         };
         let ended = match connected {
             Some(connection) => {
-                let ended = listen(&connection, &name, member, &mut orders, &out, &clock).await;
+                let ended = listen(&connection, &hello, endpoint.id(), &mut orders, &out, &clock).await;
                 connection.close(0u32.into(), b"bye");
                 ended
             }
@@ -583,10 +606,10 @@ async fn let_go(orders: &mut UnboundedReceiver<Order>) {
     while orders.recv().await.is_some() {}
 }
 
-async fn listen(connection: &Connection, name: &str, member: u64, orders: &mut UnboundedReceiver<Order>, out: &Out, clock: &Clock) -> Ended {
+async fn listen(connection: &Connection, hello: &ToHost, line: EndpointId, orders: &mut UnboundedReceiver<Order>, out: &Out, clock: &Clock) -> Ended {
     let mut was_in = false;
     let Ok((mut send, mut recv)) = connection.open_bi().await else { return Ended::Lost { was_in } };
-    if write(&mut send, &ToHost::Hello { name: name.into(), member }).await.is_err() {
+    if write(&mut send, hello).await.is_err() {
         return Ended::Lost { was_in };
     }
     // reading a message can't be cut halfway, so it has a task of its own
@@ -600,6 +623,7 @@ async fn listen(connection: &Connection, name: &str, member: u64, orders: &mut U
     });
     let mut samples: VecDeque<(i64, i64)> = VecDeque::new();
     let mut pings = 0;
+    let mut leader = None;
     let mut next_ping = tokio::time::Instant::now();
     let ended = loop {
         tokio::select! {
@@ -625,13 +649,22 @@ async fn listen(connection: &Connection, name: &str, member: u64, orders: &mut U
             }
             message = messages.recv() => match message {
                 None => break Ended::Lost { was_in },
-                Some(ToGuest::Welcome { host }) => {
+                Some(ToGuest::Welcome { host, friend }) => {
                     was_in = true;
+                    leader = friend.and_then(|p| p.check(true, connection.remote_id(), line));
                     out.say(News::Joined { host: tidy_name(&host) });
                 }
                 Some(ToGuest::Full) => break Ended::Over("That room is full. Up to 6 people fit.".into()),
                 Some(ToGuest::Over) => break Ended::Over("The room ended.".into()),
-                Some(ToGuest::People { names, shared }) => out.say(News::People { names: names.iter().take(MAX_PEOPLE).map(|n| tidy_name(n)).collect(), shared }),
+                Some(ToGuest::People { names, mut ids, shared }) => {
+                    let names: Vec<String> = names.iter().take(MAX_PEOPLE).map(|n| tidy_name(n)).collect();
+                    ids.resize(names.len(), None);
+                    // the leader proved who they are, and says who the others are after checking them
+                    if let Some(first) = ids.first_mut() {
+                        *first = leader.clone();
+                    }
+                    out.say(News::People { names, ids, shared });
+                }
                 // the leader only sends songs that pass, and one that doesn't would shift every index after it
                 Some(ToGuest::Queue(songs)) => match songs.into_iter().map(trusted).collect::<Option<Vec<_>>>() {
                     Some(songs) => out.say(News::Queue(songs)),
@@ -734,23 +767,23 @@ mod tests {
     #[ignore]
     fn six_people_share_a_room_and_a_seventh_does_not_fit() {
         let wake: Arc<dyn Fn() + Send + Sync> = Arc::new(|| {});
-        let host = Room::host("Ana", wake.clone()).unwrap();
+        let host = Room::host("Ana", Some(Identity::new().unwrap()), wake.clone()).unwrap();
         wait_for(&host, "open room", |n| *n == News::Open);
         host.send_queue(vec![song("aaaaaaaaaaa"), song("bbbbbbbbbbb")]);
         host.send_now(Now { index: Some(1), position: 5.0, at: host.clock(), running: true, tempo: 1.0, ratio: 1.0, crossfade: 0.0, repeat: false });
-        let guests: Vec<Room> = (1..MAX_PEOPLE).map(|i| Room::join(&host.code.to_lowercase(), &format!("Amigo {i}"), wake.clone()).unwrap()).collect();
+        let guests: Vec<Room> = (1..MAX_PEOPLE).map(|i| Room::join(&host.code.to_lowercase(), &format!("Amigo {i}"), (i > 1).then(|| Identity::new().unwrap()), wake.clone()).unwrap()).collect();
         for guest in &guests {
             wait_for(guest, "queue", |n| matches!(n, News::Queue(s) if s.len() == 2));
             wait_for(guest, "song", |n| matches!(n, News::Now(now) if now.index == Some(1)));
         }
-        wait_for(&host, "six people", |n| matches!(n, News::People { names, .. } if names.len() == MAX_PEOPLE));
+        wait_for(&host, "six people", |n| matches!(n, News::People { names, ids, .. } if names.len() == MAX_PEOPLE && ids.iter().flatten().count() == MAX_PEOPLE - 1));
         std::thread::sleep(Duration::from_secs(3));
         for guest in &guests {
             let apart = (guest.clock() - host.clock()).abs() as f64 / 1000.0;
             println!("clock apart {apart:.3} ms, round trip {:.2} ms", guest.round_trip_ms());
             assert!(apart < 5.0, "clocks {apart} ms apart");
         }
-        let late = Room::join(&host.code, "Tarde", wake.clone()).unwrap();
+        let late = Room::join(&host.code, "Tarde", None, wake.clone()).unwrap();
         let until = Instant::now() + Duration::from_secs(30);
         let why = loop {
             if let Some(News::Over(why)) = late.news() {
@@ -780,7 +813,7 @@ mod tests {
     #[test]
     #[ignore]
     fn a_code_with_no_room_says_so() {
-        let room = Room::join(&new_code().unwrap(), "Ana", Arc::new(|| {})).unwrap();
+        let room = Room::join(&new_code().unwrap(), "Ana", None, Arc::new(|| {})).unwrap();
         let until = Instant::now() + Duration::from_secs(90);
         loop {
             match room.news() {

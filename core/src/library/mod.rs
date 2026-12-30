@@ -410,9 +410,19 @@ pub struct LibrarySnapshot {
     pub lyrics_offsets: HashMap<String, i32>,
 }
 
+// what someone did to one of the playlists here, for the ones shared with friends
+#[derive(Debug)]
+pub enum PlaylistChange {
+    Added { id: String, songs: Vec<SongItem> },
+    Removed { id: String, song_id: String },
+    Renamed { id: String, name: String },
+    Deleted(String),
+}
+
 pub struct Library {
     path: PathBuf,
     data: RwLock<StoreData>,
+    changes: std::sync::OnceLock<tokio::sync::mpsc::UnboundedSender<PlaylistChange>>,
 }
 
 impl Library {
@@ -432,18 +442,62 @@ impl Library {
         Arc::new(Self {
             path,
             data: RwLock::new(data),
+            changes: std::sync::OnceLock::new(),
         })
     }
 
     // re-reads the library from disk, replacing what's in memory
     pub async fn reload(&self) {
+        // held while reading, or a save in between would be undone by the older copy just read
+        let mut store = self.data.write().await;
         let Ok(raw) = fs::read_to_string(&self.path) else {
             return;
         };
         let Ok(parsed) = serde_json::from_str::<StoreData>(&raw) else {
             return;
         };
-        *self.data.write().await = parsed;
+        *store = parsed;
+    }
+
+    // tells the friends' side about playlist changes made on this computer from now on
+    pub fn tell_changes(&self, to: tokio::sync::mpsc::UnboundedSender<PlaylistChange>) {
+        let _ = self.changes.set(to);
+    }
+
+    fn changed(&self, change: PlaylistChange) {
+        if let Some(to) = self.changes.get() {
+            let _ = to.send(change);
+        }
+    }
+
+    // brings a playlist in line with its shared copy, making it when it isn't here, without reporting it back as a change made here
+    pub async fn mirror_shared(&self, id: &str, name: &str, add: Vec<SongItem>, remove: &[String]) {
+        let mut store = self.data.write().await;
+        for song in &add {
+            Self::upsert_song(&mut store, song);
+        }
+        if !store.playlists.iter().any(|p| p.id == id) {
+            store.playlists.push(LocalPlaylist {
+                id: id.into(),
+                name: name.into(),
+                created_at: Self::now_ms(),
+                song_ids: Vec::new(),
+                is_pinned: true,
+                cover: None,
+                description: None,
+                extra: HashMap::new(),
+            });
+        }
+        if let Some(p) = store.playlists.iter_mut().find(|p| p.id == id) {
+            p.name = name.into();
+            p.song_ids.retain(|s| !remove.contains(s));
+            for song in add {
+                if !p.song_ids.contains(&song.id) {
+                    p.song_ids.push(song.id);
+                }
+            }
+        }
+        self.save(&store).await;
     }
 
     fn now_ms() -> i64 {
@@ -1061,8 +1115,9 @@ impl Library {
         }
         let mut store = self.data.write().await;
         if let Some(p) = store.playlists.iter_mut().find(|p| p.id == id) {
-            p.name = name;
+            p.name = name.clone();
             p.description = description;
+            self.changed(PlaylistChange::Renamed { id: id.into(), name });
             self.save(&store).await;
         }
     }
@@ -1099,6 +1154,7 @@ impl Library {
             let mut store = self.data.write().await;
             let prev = store.playlists.iter().find(|p| p.id == id).and_then(|p| p.cover.clone());
             store.playlists.retain(|p| p.id != id);
+            self.changed(PlaylistChange::Deleted(id.into()));
             self.save(&store).await;
             prev
         };
@@ -1112,6 +1168,7 @@ impl Library {
             Self::upsert_song(&mut store, song);
         }
         if let Some(p) = store.playlists.iter_mut().find(|p| p.id == playlist_id) {
+            self.changed(PlaylistChange::Added { id: playlist_id.into(), songs: songs.clone() });
             for song in songs {
                 if !p.song_ids.contains(&song.id) {
                     p.song_ids.push(song.id);
@@ -1125,6 +1182,7 @@ impl Library {
         let mut store = self.data.write().await;
         if let Some(p) = store.playlists.iter_mut().find(|p| p.id == playlist_id) {
             p.song_ids.retain(|id| id != song_id);
+            self.changed(PlaylistChange::Removed { id: playlist_id.into(), song_id: song_id.into() });
         }
         self.save(&store).await;
     }

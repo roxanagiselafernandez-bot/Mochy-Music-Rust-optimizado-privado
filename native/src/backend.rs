@@ -13,6 +13,7 @@ use mochy_core::local::LocalMusic;
 use mochy_core::lyrics::models::{Lyrics, LyricsProvider, LyricsQuery};
 use mochy_core::lyrics::service::LyricsService;
 use mochy_core::recommend::{self, Recommender, RowKind, Taste};
+use mochy_core::friends::Friends;
 use mochy_core::youtube::innertube::InnerTube;
 use mochy_core::youtube::models::{ArtistPage, FeedSection, HomePage, MoodSection, NextResult, SearchSuggestions, SongItem, StreamInfo, WatchEndpoint, YTItem};
 use serde_json::{json, Value};
@@ -370,6 +371,7 @@ pub struct Backend {
     library_replies: mpsc::Receiver<LibraryReply>,
     link_replies: mpsc::Receiver<LinkReply>,
     mcp_commands: mpsc::Receiver<crate::mcp::McpCommand>,
+    pub friends: Friends,
 }
 
 impl Backend {
@@ -389,6 +391,9 @@ impl Backend {
         let (mcp_tx, mcp_commands) = mpsc::channel();
         let req_loop = requests.clone();
         let bell = wake.clone();
+        let people = mochy_core::profiles::load();
+        let my_name = people.profiles.iter().find(|p| p.id == people.active).map(|p| p.name.as_str()).unwrap_or_default();
+        let (friends, friends_hub) = Friends::open(&mochy_core::profiles::active_data_dir(), my_name, wake.clone());
         std::thread::Builder::new()
             .name("mochy-backend".into())
             .spawn(move || {
@@ -397,6 +402,7 @@ impl Backend {
                     let lyrics = LyricsService::new(innertube.clone());
                     let recommender = Recommender::new(innertube.clone());
                     let library = Library::new();
+                    tokio::spawn(friends_hub.run(library.clone(), innertube.clone()));
                     let local = LocalMusic::new(&library.data_dir());
                     let mods = Arc::new(tokio::sync::RwLock::new(modules::load(&library.data_dir())));
                     let link = LinkHub::new(library.clone(), local.clone());
@@ -1351,7 +1357,7 @@ impl Backend {
             })
             .map_err(|e| format!("Couldn't start the background worker ({e})."))?;
         let discord = Discord::start(option_env!("DISCORD_CLIENT_ID").unwrap_or_default().to_string());
-        Ok(Self { wake: bell, requests, discord, replies, library_replies, link_replies, mcp_commands })
+        Ok(Self { wake: bell, requests, discord, replies, library_replies, link_replies, mcp_commands, friends })
     }
 
     pub fn home(&self) {

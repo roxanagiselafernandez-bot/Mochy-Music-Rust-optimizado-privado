@@ -59,6 +59,8 @@ pub enum LibraryAction {
     ImportPlaylist,
     // the smart playlist button, which opens the rules sheet
     NewSmartPlaylist,
+    // the shared playlist button, which opens the friends sheet
+    NewSharedPlaylist,
     TogglePin(String),
     Delete(String),
 }
@@ -154,7 +156,7 @@ impl LibraryPage {
             }
             // playing and the song menu are the shell's to do
             // the shell answers these itself
-            LibraryAction::Play(..) | LibraryAction::Menu(_) | LibraryAction::NewPlaylist | LibraryAction::ImportPlaylist | LibraryAction::NewSmartPlaylist => None,
+            LibraryAction::Play(..) | LibraryAction::Menu(_) | LibraryAction::NewPlaylist | LibraryAction::ImportPlaylist | LibraryAction::NewSmartPlaylist | LibraryAction::NewSharedPlaylist => None,
         }
     }
 
@@ -174,6 +176,9 @@ impl LibraryPage {
         }
         if ui.clicked(id("lib-new-smart")) {
             action = LibraryAction::NewSmartPlaylist;
+        }
+        if ui.clicked(id("lib-new-shared")) {
+            action = LibraryAction::NewSharedPlaylist;
         }
         let this: &'a Self = self;
         let mut page = col().scroll_y(id("library")).w_full().h_full().pad(frame.top, frame.gutter, frame.bottom, frame.content_x);
@@ -234,6 +239,22 @@ impl LibraryPage {
             .scale(smart_press)
             .child(icon("sparkles", 13.0, TEXT))
             .child(text("Smart playlist", bold(13.0, TEXT)));
+        let shared_id = id("lib-new-shared");
+        let shared_lit = hover(ui, shared_id);
+        let shared_press = bounce(ui, shared_id, 1.0, 0.96);
+        let shared_btn = row()
+            .id(shared_id)
+            .h(38.0)
+            .px(16.0)
+            .gap(6.0)
+            .radius(19.0)
+            .align_center()
+            .no_shrink()
+            .bg(SURFACE.lerp(SURFACE_HOVER, shared_lit))
+            .stroke(1.0, BORDER_SUBTLE)
+            .scale(shared_press)
+            .child(icon("people", 13.0, TEXT))
+            .child(text("Shared playlist", bold(13.0, TEXT)));
         let toolbar = row()
             .w_full()
             .wrap()
@@ -242,7 +263,7 @@ impl LibraryPage {
             .gap(10.0)
             .margin(16.0, 0.0, 0.0, 0.0)
             .child(filter_capsule(ui, "lib-chip", &FILTERS, this.filter))
-            .child(row().gap(8.0).child(import_btn).child(smart_btn).child(new_btn));
+            .child(row().wrap().gap(8.0).child(import_btn).child(shared_btn).child(smart_btn).child(new_btn));
         page = page.child(header_row).child(toolbar);
         let Some(snap) = &this.snapshot else {
             return (div().w_full().h_full().child(page.child(skeleton_grid())), action);

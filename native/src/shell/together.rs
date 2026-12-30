@@ -158,12 +158,12 @@ fn my_name(shell: &Shell) -> String {
 }
 
 pub(crate) fn make(shell: &mut Shell) {
-    let room = Room::host(&my_name(shell), shell.backend.wake.clone());
+    let room = Room::host(&my_name(shell), shell.backend.friends.me(), shell.backend.wake.clone());
     enter(shell, room);
 }
 
 pub(crate) fn join(shell: &mut Shell, code: &str) {
-    let room = Room::join(code, &my_name(shell), shell.backend.wake.clone());
+    let room = Room::join(code, &my_name(shell), shell.backend.friends.me(), shell.backend.wake.clone());
     enter(shell, room);
 }
 
@@ -258,7 +258,9 @@ fn take(shell: &mut Shell, news: News) {
             let t = &mut shell.together;
             (t.stage, t.host) = (Stage::In, host);
         }
-        News::People { names, shared } => {
+        News::People { names, ids, shared } => {
+            let met = names.iter().zip(ids).filter_map(|(name, id)| Some((id?, name.clone()))).collect();
+            shell.backend.friends.met(met);
             let t = &mut shell.together;
             if t.leads() && names.len() > t.people.len() && !t.people.is_empty() {
                 if let Some(new) = names.last().cloned() {
@@ -531,6 +533,7 @@ pub(super) fn draw(shell: &mut Shell, ui: &mut Ui, scene: &mut Scene, text_syste
         join(shell, &code);
     }
 
+    let (friends, friends_h) = super::friends::section(shell, ui);
     let close = id("tg-close");
     let close_lit = hover(ui, close);
     let head = row()
@@ -595,6 +598,7 @@ pub(super) fn draw(shell: &mut Shell, ui: &mut Ui, scene: &mut Scene, text_syste
         (body.child(row().margin(12.0, 0.0, 0.0, 0.0).child(action_pill(ui, id("tg-leave"), leave, true, false))), height)
     };
 
+    let (body, height) = if t.in_room() && t.stage == Stage::Opening { (body, height) } else { (body.child(friends), height + friends_h) };
     let height = PAD * 2.0 + HEAD_H + height;
     scrim(ui, scene, text_system, id("tg-scrim"), open, w, h);
     let rect = Rect::new(((w - WIDTH) * 0.5).max(16.0), ((h - height) * 0.5).max(16.0), WIDTH, height);

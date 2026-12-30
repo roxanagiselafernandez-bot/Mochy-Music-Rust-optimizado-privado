@@ -19,6 +19,11 @@ pub(crate) enum AlertAction {
     InstallUpdate,
     UpdateLater,
     OpenRelease,
+    // what friends ask
+    JoinRoom,
+    NotNow,
+    TakeList,
+    RefuseList,
 }
 
 impl AlertAction {
@@ -30,6 +35,10 @@ impl AlertAction {
             Self::InstallUpdate => "Update now",
             Self::UpdateLater => "Later",
             Self::OpenRelease => "GitHub",
+            Self::JoinRoom => "Join",
+            Self::NotNow => "Not now",
+            Self::TakeList => "Add it",
+            Self::RefuseList => "No, thanks",
         }
     }
 }
@@ -38,6 +47,7 @@ impl AlertAction {
 pub(crate) enum Tone {
     Problem,
     News,
+    Friends,
 }
 
 #[derive(Clone, Debug)]
@@ -56,6 +66,10 @@ impl Alert {
 
     pub fn news(title: impl Into<String>, message: impl Into<String>, actions: Vec<AlertAction>) -> Self {
         Self { title: title.into(), message: message.into(), tone: Tone::News, actions }
+    }
+
+    pub fn friends(title: impl Into<String>, message: impl Into<String>, actions: Vec<AlertAction>) -> Self {
+        Self { title: title.into(), message: message.into(), tone: Tone::Friends, actions }
     }
 }
 
@@ -85,7 +99,11 @@ pub(super) fn draw(shell: &mut Shell, ui: &mut Ui, scene: &mut Scene, text_syste
 
     let badge_bg = if alert.tone == Tone::Problem { RED } else { Color::WHITE };
     let badge_ink = if alert.tone == Tone::Problem { Color::WHITE } else { Color::BLACK };
-    let glyph = if alert.tone == Tone::Problem { "close" } else { "download" };
+    let glyph = match alert.tone {
+        Tone::Problem => "close",
+        Tone::News => "download",
+        Tone::Friends => "people",
+    };
     let badge = row()
         .size(44.0, 44.0)
         .radius(22.0)

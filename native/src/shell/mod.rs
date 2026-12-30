@@ -35,6 +35,7 @@ mod settings_integrations;
 mod settings_modules;
 mod settings_prefs;
 mod import_sheet;
+pub(crate) mod friends;
 pub(crate) mod together;
 mod palette;
 mod smart_form;
@@ -179,6 +180,7 @@ pub struct Shell {
     pub playlist_form: playlist_form::PlaylistForm,
     pub import_sheet: import_sheet::ImportSheet,
     pub(crate) together: together::Together,
+    pub(crate) friends: friends::FriendsUi,
     pub smart_form: smart_form::SmartForm,
     pub palette: palette::Palette,
     pub guide: guide::Guide,
@@ -380,6 +382,7 @@ impl Shell {
             playlist_form: playlist_form::PlaylistForm::default(),
             import_sheet: import_sheet::ImportSheet::default(),
             together: together::Together::default(),
+            friends: friends::FriendsUi::default(),
             smart_form: smart_form::SmartForm::default(),
             palette: palette::Palette::default(),
             guide: guide::Guide::default(),
@@ -1335,6 +1338,11 @@ impl Shell {
         smart_form::open(self);
     }
 
+    // snapshots only, a friend's popup or the sheet that shares a playlist
+    pub fn snapshot_friends(&mut self, what: &str) {
+        friends::snapshot(self, what);
+    }
+
     // snapshots only, the room sheet open, in a room with these people when there are any
     pub fn snapshot_together(&mut self, people: &[&str]) {
         together::snapshot(self, people);
@@ -1460,6 +1468,7 @@ impl Shell {
         onboarding::draw(self, ui, scene, text, m.width, m.height, time);
         import_sheet::draw(self, ui, scene, text, m.width, m.height);
         together::draw(self, ui, scene, text, m.width, m.height);
+        friends::draw(self, ui, scene, text, m.width, m.height);
         palette::draw(self, ui, scene, text, m.width, m.height);
         wrapped::draw(self, ui, scene, text, m.width, m.height);
         guide::draw(self, ui, scene, text, m.width, m.height);
@@ -1589,6 +1598,8 @@ impl Shell {
             self.palette.close();
         } else if self.import_sheet.is_open() {
             self.import_sheet.close();
+        } else if self.friends.is_open() {
+            self.friends.close();
         } else if self.together.is_open() {
             self.together.close();
         } else if self.onboarding.open {
@@ -2049,6 +2060,7 @@ impl Shell {
                     LibraryAction::NewPlaylist => playlist_form::open_new(self, Vec::new()),
                     LibraryAction::ImportPlaylist => self.import_sheet.open(),
                     LibraryAction::NewSmartPlaylist => smart_form::open(self),
+                    LibraryAction::NewSharedPlaylist => friends::open(self, None),
                     other => {
                         if let Some(opened) = self.library.handle(other, &self.backend) {
                             self.open(opened, clicked_rect);
@@ -2163,6 +2175,7 @@ impl Shell {
         }
         // your own playlist's songs can be dragged into a new order, and a drop is saved by song id
         page.editable = matches!(&page.opened.id, CollectionId::Playlist(pid) if sheet::is_yours(self, pid));
+        page.friends = Some(self.backend.friends.view());
         let (drag, moved) = page.reorder(ui);
         if let (Some((song_id, onto)), CollectionId::Playlist(pid)) = (moved, &page.opened.id) {
             self.backend.playlist(PlaylistEdit::Move { playlist_id: pid.clone(), song_id, onto });
@@ -2189,6 +2202,12 @@ impl Shell {
                     r.loaded = None;
                 }
                 self.backend.collection(reload);
+            }
+            Action::Friends => {
+                if let (CollectionId::Playlist(pid), Some(page)) = (reload, &self.route) {
+                    let name = page.collection().map_or(&page.opened.title, |c| &c.title).clone();
+                    friends::open(self, Some((pid, name)));
+                }
             }
             Action::Play(i) => self.play_list(songs, i),
             Action::Shuffle => {

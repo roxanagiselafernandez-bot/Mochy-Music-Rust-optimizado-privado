@@ -1244,6 +1244,7 @@ impl Running {
             }
             (shell::WindowRequest::ToggleFullscreen, Some(window)) => toggle_fullscreen(&window),
             (shell::WindowRequest::ExitFullscreen, Some(window)) => window.set_fullscreen(None),
+            (shell::WindowRequest::Attention, Some(window)) => window.request_user_attention(Some(winit::window::UserAttentionType::Informational)),
         }
     }
 
@@ -1956,6 +1957,10 @@ fn headless(args: &[String], gpu_prefs: &gfx::GpuPrefs) -> Result<(), String> {
     if flag("--together") {
         let people = value("--together").filter(|v| !v.starts_with("--")).map(|v| v.split(',').collect::<Vec<_>>()).unwrap_or_default();
         shell.snapshot_together(&people);
+    }
+    // --friends new, invite or a playlist's id opens the sheet that shares it or the popup of a friend asking you in
+    if let Some(what) = value("--friends") {
+        shell.snapshot_friends(what);
     }
     // --import opens the playlist importer, and --import <spotify link> also runs it to the report
     if flag("--import") {

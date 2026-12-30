@@ -61,6 +61,7 @@ enum Act {
     SleepTimer,
     Output,
     InMyPlaylists,
+    ShareWithFriends,
 }
 
 // one card or row, what it does, its icon and its words
@@ -276,6 +277,9 @@ fn layout(shell: &Shell, target: &Target) -> ([Item; 2], Vec<Vec<Item>>) {
             if *editable {
                 let pinned = shell.library.snapshot().is_some_and(|s| s.playlists.iter().any(|p| p.id == *id && p.is_pinned));
                 groups.push(vec![Item(Act::Edit, "list", "Edit"), Item(Act::Pin, "pin", if pinned { "Unpin" } else { "Pin" }), Item(Act::Delete, "close", "Delete")]);
+                if is_yours(shell, id) {
+                    groups.push(vec![Item(Act::ShareWithFriends, "people", "Share with friends")]);
+                }
             } else if let Some(shown) = shell.library.snapshot().and_then(|s| s.device_playlists.iter().find(|p| p.id == *id).map(|p| p.in_my_playlists)) {
                 // a device's playlist can't be changed here, but it can sit among your own
                 groups.push(vec![if shown {
@@ -462,6 +466,7 @@ fn action_clicks(shell: &mut Shell, ui: &Ui, target: Target) {
         }
         (Act::Pin, Target::Own { id, .. }) => shell.backend.playlist(PlaylistEdit::TogglePin(id.clone())),
         (Act::InMyPlaylists, Target::Own { id, .. }) => shell.backend.playlist(PlaylistEdit::ToggleInMine(id.clone())),
+        (Act::ShareWithFriends, Target::Own { id, name, .. }) => super::friends::open(shell, Some((id.clone(), name.clone()))),
         (Act::Edit, Target::Own { id, .. }) => super::playlist_form::open_edit(shell, id),
         (Act::Play, _) => with_songs(shell, &target, Then::Play),
         (Act::Shuffle, _) => with_songs(shell, &target, Then::Shuffle),

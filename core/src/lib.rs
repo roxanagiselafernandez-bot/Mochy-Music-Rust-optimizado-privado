@@ -2,6 +2,7 @@
 
 pub mod downloads;
 pub mod integrations;
+pub mod friends;
 pub mod import;
 pub mod library;
 pub mod link;

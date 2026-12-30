@@ -766,6 +766,7 @@ impl Shell {
         self.player.keep_output_alive();
         self.keep_session(now);
         super::together::tick(self, now);
+        super::friends::tick(self);
         if self.sleep_timer.tick() {
             if self.steered().is_some() {
                 self.backend.link_remote_command("pause", None);
@@ -998,6 +999,7 @@ impl Shell {
             }
             AlertAction::Skip => self.next(),
             AlertAction::InstallUpdate => self.install_update(),
+            AlertAction::JoinRoom | AlertAction::NotNow | AlertAction::TakeList | AlertAction::RefuseList => super::friends::answer(self, action),
             AlertAction::Dismiss | AlertAction::UpdateLater | AlertAction::OpenRelease => {}
         }
     }

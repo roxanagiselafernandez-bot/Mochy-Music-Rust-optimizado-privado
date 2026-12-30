@@ -8,6 +8,9 @@ use crate::theme::{bold, font, ACCENT, ACCENT_INK, BORDER_SUBTLE, PILL_ACTIVE, S
 use crate::transport::play_glyph;
 use crate::ui::{col, div, icon, id, id_at, image, row, text, text_raw, El, Reorder, Ui};
 use crate::widgets::{bounce, hover};
+use mochy_core::friends::{SharedList, View};
+use mochy_core::youtube::models::SongItem;
+use std::sync::Arc;
 
 // unified 48px track table row (40px thumb + 4px vertical padding each side) with 2px gap => stride 50
 const THUMB: f32 = 40.0;
@@ -28,21 +31,33 @@ pub struct CollectionPage {
     pub loaded: Option<Result<Collection, String>>,
     // one of your own playlists, whose songs can be dragged into a new order
     pub editable: bool,
+    // who put each song there and who it's shared with, when friends keep it together
+    pub friends: Option<Arc<View>>,
 }
 
 pub enum Action {
     None,
     Play(usize),
     Shuffle,
+    // who a playlist of yours is shared with
+    Friends,
     Back,
     Retry,
     // a song's menu, from its ••• (anchored there) or a right click (at the pointer)
     Menu(usize, bool),
 }
 
+fn shared_with(list: &SharedList) -> String {
+    if list.members.is_empty() {
+        return crate::i18n::tr_str("Shared, nobody else yet").to_string();
+    }
+    let names: Vec<&str> = list.members.iter().map(|m| m.name.as_str()).collect();
+    crate::i18n::tr(format!("Shared with {}", names.join(", ")).into()).into_owned()
+}
+
 impl CollectionPage {
     pub fn new(opened: Opened) -> Self {
-        Self { opened, loaded: None, editable: false }
+        Self { opened, loaded: None, editable: false, friends: None }
     }
 
     // reads a drag on your own playlist's rows, and a drop moves the song on the page at once so this frame already draws the new order, handing back the song and the one whose spot it took
@@ -60,15 +75,30 @@ impl CollectionPage {
         (drag, Some(moved))
     }
 
-    fn collection(&self) -> Option<&Collection> {
+    pub fn collection(&self) -> Option<&Collection> {
         self.loaded.as_ref().and_then(|r| r.as_ref().ok())
+    }
+
+    // the artists, and in a shared playlist who put the song there
+    fn byline(&self, song: &SongItem) -> String {
+        match self.shared().and_then(|list| list.by.get(&song.id)) {
+            Some(who) => format!("{} · {}", song.artist_names(), who.as_deref().unwrap_or(crate::i18n::tr_str("suggested"))),
+            None => song.artist_names().to_string(),
+        }
+    }
+
+    fn shared(&self) -> Option<&SharedList> {
+        match &self.opened.id {
+            CollectionId::Playlist(id) => self.friends.as_ref()?.list_of(id),
+            CollectionId::Album(_) => None,
+        }
     }
 
     pub fn cover(&self) -> Option<&str> {
         self.collection().and_then(|c| c.cover.as_deref()).or(self.opened.cover.as_deref())
     }
 
-    pub fn songs(&self) -> &[mochy_core::youtube::models::SongItem] {
+    pub fn songs(&self) -> &[SongItem] {
         self.collection().map_or(&[], |c| c.songs.as_slice())
     }
 
@@ -102,6 +132,9 @@ impl CollectionPage {
         }
         if ui.clicked(id("collection-shuffle")) {
             action = Action::Shuffle;
+        }
+        if ui.clicked(id("collection-friends")) {
+            action = Action::Friends;
         }
         if ui.clicked(id("collection-retry")) {
             action = Action::Retry;
@@ -168,6 +201,23 @@ impl CollectionPage {
             .scale(shuffle_press)
             .child(icon("shuffle", 14.0, TEXT))
             .child(text("Shuffle", bold(13.0, TEXT)));
+        let friends_id = id("collection-friends");
+        let friends_lit = hover(ui, friends_id);
+        let friends_press = bounce(ui, friends_id, 1.0, 0.94);
+        let friends = || {
+            row()
+                .id(friends_id)
+                .h(PILL_H)
+                .px(14.0)
+                .gap(6.0)
+                .radius(PILL_H * 0.5)
+                .align_center()
+                .bg(SURFACE.lerp(SURFACE_HOVER, friends_lit))
+                .stroke(1.0, BORDER_SUBTLE)
+                .scale(friends_press)
+                .child(icon("people", 14.0, TEXT))
+                .child(text("Friends", bold(13.0, TEXT)))
+        };
 
         let cover_img = self.cover().and_then(|u| covers.get(u, cover_size, cover_size));
         let cover_box = match cover_img {
@@ -189,7 +239,8 @@ impl CollectionPage {
             .child(text(eyebrow, font(12.0, TEXT_SECONDARY)))
             .child(text_raw(title, bold(28.0, TEXT).line_height(1.1).lines(2)))
             .child_if(!subtitle.is_empty(), || text_raw(subtitle, font(13.0, TEXT_SECONDARY).lines(1)))
-            .child(row().gap(8.0).align_center().margin(6.0, 0.0, 0.0, 0.0).child(play).child(shuffle));
+            .child_opt(self.shared().map(|list| text_raw(shared_with(list), font(13.0, TEXT_SECONDARY).lines(1))))
+            .child(row().gap(8.0).align_center().margin(6.0, 0.0, 0.0, 0.0).child(play).child(shuffle).child_if(self.editable, friends));
 
         let hero_block_h = 32.0 + 16.0 + cover_size + 16.0;
         let hero_block = col()
@@ -308,7 +359,7 @@ impl CollectionPage {
                                 .min_w(0.0)
                                 .gap(2.0)
                                 .child(text_raw(song.title.as_str(), font(13.5, TEXT).lines(1)))
-                                .child(text(song.artist_names(), font(12.0, TEXT_SECONDARY).lines(1))),
+                                .child(text(self.byline(song), font(12.0, TEXT_SECONDARY).lines(1))),
                         )
                         .child_if(show_album, || text(album_name.to_string(), font(12.0, TEXT_SECONDARY).lines(1)).w(album_w).no_shrink())
                         .child(text(song.duration.map(clock).unwrap_or_default(), font(11.0, TEXT_TERTIARY).lines(1)).w(TIME_W).no_shrink())
