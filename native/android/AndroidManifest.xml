@@ -1,26 +1,41 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- the rust app on android: its own package and name, so it sits beside the kotlin mochy music (com.mochyy.mochymusic) instead of replacing it -->
+<!-- the rust app on android: its own package, so it sits beside the kotlin mochy music (com.mochyy.mochymusic) instead of replacing it -->
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
-    package="com.mochy.native">
+    package="com.mochy.rust.gena">
 
     <uses-sdk android:minSdkVersion="26" android:targetSdkVersion="34" />
 
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <!-- the phone finds the computer on the same wi-fi -->
+    <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
+    <uses-permission android:name="android.permission.CHANGE_WIFI_MULTICAST_STATE" />
+    <!-- music with the screen off, and its controls in the notification -->
     <uses-permission android:name="android.permission.WAKE_LOCK" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <!-- song files already on the phone -->
+    <uses-permission android:name="android.permission.READ_MEDIA_AUDIO" />
+    <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" android:maxSdkVersion="32" />
+    <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" android:maxSdkVersion="29" />
+    <!-- updates, which android always asks about before putting in place -->
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
     <uses-feature android:name="android.hardware.vulkan.version" android:version="0x400003" android:required="true" />
 
     <application
-        android:label="Mochy Native"
+        android:label="Mochy Music Rust"
         android:icon="@mipmap/ic_launcher"
-        android:hasCode="false"
+        android:allowBackup="false"
         android:extractNativeLibs="true"
-        android:theme="@android:style/Theme.DeviceDefault.NoActionBar.Fullscreen">
+        android:requestLegacyExternalStorage="true"
+        android:theme="@android:style/Theme.DeviceDefault.NoActionBar">
         <activity
-            android:name="android.app.NativeActivity"
+            android:name="com.mochy.rust.MochyActivity"
             android:exported="true"
-            android:screenOrientation="sensorLandscape"
-            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|uiMode|density|navigation"
+            android:screenOrientation="portrait"
+            android:windowSoftInputMode="adjustNothing"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|uiMode|density|navigation|locale|layoutDirection|fontScale"
             android:launchMode="singleTask">
             <meta-data android:name="android.app.lib_name" android:value="mochy_native" />
             <intent-filter>
@@ -28,5 +43,10 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+        <service
+            android:name="com.mochy.rust.PlayService"
+            android:exported="false"
+            android:stopWithTask="true"
+            android:foregroundServiceType="mediaPlayback" />
     </application>
 </manifest>

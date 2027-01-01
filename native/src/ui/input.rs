@@ -25,6 +25,8 @@ pub struct Input {
     // keyboard input since the last frame, used when a text field has focus
     pub typed: String,
     pub backspace: bool,
+    // how many letters that takes back, when a phone's keyboard fixes a whole word at once; 0 is one, like a key
+    pub backspaces: usize,
     pub delete: bool,
     // how many letters the text cursor walks, isize::MIN and MAX for the ends
     pub caret_by: isize,
@@ -92,6 +94,7 @@ impl Input {
         self.swipe_y = 0.0;
         self.typed.clear();
         self.backspace = false;
+        self.backspaces = 0;
         self.delete = false;
         self.caret_by = 0;
         self.enter = false;
@@ -100,5 +103,35 @@ impl Input {
         self.select_all = false;
         self.copy = false;
         self.cut = false;
+    }
+}
+
+// the first stretch of what a phone's keyboard wrote that one frame can take, as letters to take back, text, and whether enter ends it, then the rest
+#[cfg(any(target_os = "android", test))]
+pub(crate) fn next_step(typed: &str) -> Option<((usize, String, bool), &str)> {
+    if typed.is_empty() {
+        return None;
+    }
+    let after = typed.trim_start_matches('\u{8}');
+    let back = typed.len() - after.len();
+    let end = after.find(['\u{8}', '\n']).unwrap_or(after.len());
+    let (text, rest) = after.split_at(end);
+    let enter = rest.starts_with('\n');
+    Some(((back, text.to_string(), enter), if enter { &rest[1..] } else { rest }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::next_step;
+
+    #[test]
+    fn a_keyboard_fix_and_an_enter_come_out_in_order() {
+        let (first, rest) = next_step("\u{8}\u{8}hé\nmás").unwrap();
+        assert_eq!(first, (2, "hé".to_string(), true));
+        let (second, rest) = next_step(rest).unwrap();
+        assert_eq!(second, (0, "más".to_string(), false));
+        assert!(next_step(rest).is_none());
+        let (fix, rest) = next_step("a\u{8}b").unwrap();
+        assert_eq!((fix, rest), ((0, "a".to_string(), false), "\u{8}b"));
     }
 }

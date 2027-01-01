@@ -121,12 +121,13 @@ pub(super) fn draw(shell: &mut Shell, ui: &mut Ui, scene: &mut Scene, text_syste
     let style = font(14.0, TEXT_SECONDARY).line_height(1.38);
     // a long list of news scrolls inside the card, so the buttons never leave the window
     let mut flat = style.clone();
-    flat.max_width = Some(WIDTH - 44.0);
+    let width = WIDTH.min(full.w - 24.0);
+    flat.max_width = Some(width - 44.0);
     let tall = text_system.measure(&words, &flat).1;
     let message = if tall > NEWS_MAX { col().scroll_y(id("alert-news")).h(NEWS_MAX).min_h(0.0).child(text(words, style).no_shrink()) } else { col().child(text(words, style)) };
     let card = col()
         .id(id("alert-card"))
-        .w(WIDTH)
+        .w(width)
         .p(22.0)
         .gap(6.0)
         .radius(30.0)

@@ -1,4 +1,4 @@
-// the computer's own file pickers and clipboard, a phone build has no pickers yet so asking there just finds nothing, and the iphone's clipboard is uikit's pasteboard
+// the computer's own file pickers and clipboard, android's through its java side, while an iphone build has no pickers yet so asking there just finds nothing, and its clipboard is uikit's pasteboard
 
 use std::path::PathBuf;
 
@@ -50,39 +50,65 @@ pub(crate) fn paste_text() -> Option<String> {
     arboard::Clipboard::new().and_then(|mut c| c.get_text()).ok()
 }
 
-#[cfg(any(target_os = "android", target_os = "ios"))]
+#[cfg(target_os = "ios")]
 pub(crate) async fn pick_file(_title: &str, _kind: &str, _extensions: &[&str]) -> Option<PathBuf> {
     None
 }
 
-#[cfg(any(target_os = "android", target_os = "ios"))]
+#[cfg(target_os = "android")]
+pub(crate) async fn pick_file(_title: &str, _kind: &str, _extensions: &[&str]) -> Option<PathBuf> {
+    crate::android::pick(false, false).await.ok()?.into_iter().next()
+}
+
+#[cfg(target_os = "ios")]
 pub(crate) async fn pick_files(_title: &str, _kind: &str, _extensions: &[&str]) -> Vec<PathBuf> {
     Vec::new()
 }
 
-#[cfg(any(target_os = "android", target_os = "ios"))]
+#[cfg(target_os = "android")]
+pub(crate) async fn pick_files(_title: &str, _kind: &str, _extensions: &[&str]) -> Vec<PathBuf> {
+    crate::android::pick(false, true).await.unwrap_or_default()
+}
+
+#[cfg(target_os = "ios")]
 pub(crate) fn pick_file_now(_title: &str, _kind: &str, _extensions: &[&str]) -> Option<PathBuf> {
     None
 }
 
-#[cfg(any(target_os = "android", target_os = "ios"))]
+#[cfg(target_os = "android")]
+pub(crate) fn pick_file_now(_title: &str, _kind: &str, _extensions: &[&str]) -> Option<PathBuf> {
+    crate::android::pick(false, false).blocking_recv().ok()?.into_iter().next()
+}
+
+#[cfg(target_os = "ios")]
 pub(crate) async fn pick_folder(_title: &str) -> Option<PathBuf> {
     None
 }
 
-#[cfg(any(target_os = "android", target_os = "ios"))]
+#[cfg(target_os = "android")]
+pub(crate) async fn pick_folder(_title: &str) -> Option<PathBuf> {
+    crate::android::pick(true, false).await.ok()?.into_iter().next()
+}
+
+#[cfg(target_os = "ios")]
 pub(crate) async fn save_file(_title: &str, _name: &str, _kind: &str, _extensions: &[&str]) -> Option<PathBuf> {
     None
 }
 
 #[cfg(target_os = "android")]
-pub(crate) fn copy_text(_text: String) -> bool {
-    false
+pub(crate) async fn save_file(_title: &str, name: &str, _kind: &str, _extensions: &[&str]) -> Option<PathBuf> {
+    // straight to the phone's downloads, where the files app shows it
+    Some(PathBuf::from("/storage/emulated/0/Download").join(name))
+}
+
+#[cfg(target_os = "android")]
+pub(crate) fn copy_text(text: String) -> bool {
+    crate::android::copy_text(&text)
 }
 
 #[cfg(target_os = "android")]
 pub(crate) fn paste_text() -> Option<String> {
-    None
+    crate::android::paste_text()
 }
 
 #[cfg(target_os = "ios")]

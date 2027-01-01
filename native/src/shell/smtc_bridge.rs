@@ -1,10 +1,13 @@
-// the shell's side of windows' media controls, keeping the taskbar and other media apps in step with the player
+// the shell's side of windows' and android's media controls, keeping the taskbar, the notification and other media apps in step with the player
 
 use std::time::{Duration, Instant};
 
 use souvlaki::{MediaControlEvent, MediaPosition, SeekDirection};
 
 use super::Shell;
+#[cfg(target_os = "android")]
+use crate::android::{Playback, SmtcService, Track};
+#[cfg(target_os = "windows")]
 use crate::smtc::{Playback, SmtcService, Track};
 
 // how close a seek has to land before the player's own position is trusted again

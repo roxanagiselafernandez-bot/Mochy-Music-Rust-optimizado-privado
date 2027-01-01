@@ -60,6 +60,9 @@ rfd = { version = "0.17", default-features = false, features = ["xdg-portal"] }
 # on a phone the window is android's NativeActivity, which winit starts the app inside
 [target.'cfg(target_os = "android")'.dependencies]
 winit = { version = "0.30.13", features = ["android-native-activity"] }
+# talks to the java side in android/src, and names what the media buttons ask for like on windows; both are already in the tree
+jni = { version = "0.21.1", default-features = false }
+souvlaki = { version = "0.9.3", default-features = false }
 
 # on an iphone the music app's audio session keeps songs playing in the background and past the silent switch, and the clipboard is uikit's, all already pulled in by cpal and winit
 [target.'cfg(target_os = "ios")'.dependencies]

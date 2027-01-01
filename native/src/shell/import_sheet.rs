@@ -158,8 +158,8 @@ pub(super) fn draw(shell: &mut Shell, ui: &mut Ui, scene: &mut Scene, text_syste
 
     let height = PAD * 2.0 + HEAD_H + height;
     scrim(ui, scene, text_system, id("im-scrim"), open, w, h);
-    let rect = Rect::new(((w - WIDTH) * 0.5).max(16.0), ((h - height) * 0.5).max(16.0), WIDTH, height);
-    ui.render(scene, text_system, panel(id("im-panel"), open, 0.0, WIDTH, height, PAD, blur_enabled(&shell.settings)).child(col().w_full().child(head).child(body)), rect);
+    let rect = super::phone::dialog(shell, Rect::new(((w - WIDTH) * 0.5).max(16.0), ((h - height) * 0.5).max(16.0), WIDTH, height), w);
+    ui.render(scene, text_system, panel(id("im-panel"), open, 0.0, rect.w, height, PAD, blur_enabled(&shell.settings)).child(col().w_full().child(head).child(body)), rect);
 }
 
 fn missing_row<'a>(ui: &mut Ui, i: usize, track: &ImportTrack) -> crate::ui::El<'a> {

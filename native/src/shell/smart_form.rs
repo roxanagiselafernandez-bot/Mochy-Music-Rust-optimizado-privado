@@ -145,6 +145,6 @@ pub(super) fn draw(shell: &mut Shell, ui: &mut Ui, scene: &mut Scene, text_syste
         .child(row().child(save));
 
     scrim(ui, scene, text_system, id("sf-scrim"), open, w, h);
-    let rect = Rect::new(((w - WIDTH) * 0.5).max(16.0), ((h - HEIGHT) * 0.5).max(16.0), WIDTH, HEIGHT);
-    ui.render(scene, text_system, panel(id("sf-panel"), open, 0.0, WIDTH, HEIGHT, PAD, blur_enabled(&shell.settings)).child(body), rect);
+    let rect = super::phone::dialog(shell, Rect::new(((w - WIDTH) * 0.5).max(16.0), ((h - HEIGHT) * 0.5).max(16.0), WIDTH, HEIGHT), w);
+    ui.render(scene, text_system, panel(id("sf-panel"), open, 0.0, rect.w, HEIGHT, PAD, blur_enabled(&shell.settings)).child(body), rect);
 }

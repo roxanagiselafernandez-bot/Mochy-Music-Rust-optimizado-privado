@@ -40,6 +40,8 @@ pub fn platform_words() -> &'static [&'static str] {
         } else {
             &["windows-x64"]
         }
+    } else if cfg!(target_os = "android") {
+        &["android-arm64"]
     } else if cfg!(target_os = "ios") {
         // an iphone can't swap its own app, so an update there only points at the release page
         &[]
@@ -129,6 +131,10 @@ pub async fn download(http: &reqwest::Client, release: &Release, progress: impl 
         progress((bytes.len() as f32 / total as f32).min(1.0));
     }
     std::fs::write(&file, &bytes).map_err(|_| "Couldn't save the update.".to_string())?;
+    // android installs the apk as it came
+    if cfg!(target_os = "android") {
+        return Ok(Prepared { version: release.version.clone(), path: file });
+    }
     let unpacked = dir.join("unpacked");
     std::fs::create_dir_all(&unpacked).map_err(|_| "Couldn't unpack the update.".to_string())?;
     let version = release.version.clone();

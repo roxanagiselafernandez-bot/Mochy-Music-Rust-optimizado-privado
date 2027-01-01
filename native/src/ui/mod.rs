@@ -14,6 +14,8 @@ pub use anim::{damped_step, Curve, Spring};
 pub use drag::Reorder;
 pub use icons::Icons;
 pub use input::Input;
+#[cfg(target_os = "android")]
+pub(crate) use input::next_step;
 #[allow(unused_imports)]
 pub use layout::{col, div, icon, image, paint, row, text, text_paint, text_raw, El, IntoText, Painter};
 
@@ -450,7 +452,7 @@ impl Ui {
 
         if self.input.backspace || self.input.delete {
             let gone = selected.clone().unwrap_or_else(|| {
-                let other = walked(value, caret, if self.input.backspace { -1 } else { 1 });
+                let other = walked(value, caret, if self.input.backspace { -(self.input.backspaces.max(1) as isize) } else { 1 });
                 caret.min(other)..caret.max(other)
             });
             let edited = apply_text_edit(value, Some(gone.clone()), "", usize::MAX, false);

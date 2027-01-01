@@ -296,7 +296,7 @@ pub(super) fn draw(shell: &mut Shell, ui: &mut Ui, scene: &mut Scene, text_syste
             let cover = stats.top_songs.first().map(|e| e.song.thumbnail.clone()).unwrap_or_default();
             let number = |value: String, label: &'static str| col().grow(1.0).child(text_raw(value, bold(26.0, Color::WHITE))).child(text(label, font(12.0, soft(0.65))));
             let poster = col()
-                .w(400.0)
+                .w(400.0_f32.min(w - 32.0))
                 .p(24.0)
                 .gap(18.0)
                 .radius(24.0)

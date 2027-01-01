@@ -44,6 +44,15 @@ pub(super) fn foot_top(shell: &Shell, m: &Metrics) -> f32 {
     }
 }
 
+// a window drawn for a desktop, narrowed to a phone's width and kept near the top, where the keyboard never covers it
+pub(super) fn dialog(shell: &Shell, rect: Rect, w: f32) -> Rect {
+    if !shell.phone {
+        return rect;
+    }
+    let width = rect.w.min(w - 16.0);
+    Rect::new((w - width) * 0.5, rect.y.min(shell.insets.top + 56.0), width, rect.h)
+}
+
 // the pill sits just above the home bar, and on a phone without one it keeps a small gap from the edge
 fn nav_rect(m: &Metrics) -> Rect {
     let below = (m.safe_bottom - 8.0).max(12.0);

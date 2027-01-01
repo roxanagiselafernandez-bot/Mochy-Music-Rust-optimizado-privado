@@ -3,10 +3,10 @@
 use super::player::{self, clock, mode_pill_button, round_button, WARP_SHADE};
 use super::settings_prefs::{animations_enabled, element_blur_enabled, high_bloom_enabled, romanize_enabled};
 use super::{cover_fade, lyrics, lyrics_menu, pane, queue, LyricsState, Shell};
-use crate::gfx::{Color, Fill, Rect, Scene, TextSystem};
+use crate::gfx::{Color, Fill, Layer, Mask, Rect, Scene, TextSystem};
 use crate::theme::{bold, font, SURFACE, TEXT, TEXT_SECONDARY};
 use crate::transport::{play_glyph, skip_glyph};
-use crate::ui::{col, div, icon, id, image, row, sub, text, Curve, El, Id, Ui};
+use crate::ui::{col, div, icon, id, image, row, sub, text, El, Id, Ui};
 use crate::widgets::{bounce, hover};
 
 // the seek bar with the transport under it, shared by every view, and the row of buttons below that
@@ -61,10 +61,10 @@ pub(super) fn content(shell: &mut Shell, ui: &mut Ui, scene: &mut Scene, text_sy
     let list = ui.flag(id("fpp-list"), shell.queue_open, dur);
     let away = words.max(list);
 
-    top_bar(shell, ui, scene, text_system, w, top);
     if away < 0.999 {
-        cover_view(shell, ui, scene, text_system, w, head_y, controls_y, 1.0 - away);
+        cover_view(shell, ui, scene, text_system, w, controls_y, 1.0 - away);
     }
+    top_bar(shell, ui, scene, text_system, w, top);
     if away > 0.001 {
         header(shell, ui, scene, text_system, w, head_y, away);
     }
@@ -135,18 +135,14 @@ fn top_bar(shell: &mut Shell, ui: &mut Ui, scene: &mut Scene, text_system: &mut 
     ui.render(scene, text_system, bar, Rect::new(0.0, top + 2.0, w, 38.0));
 }
 
-// the big cover that settles back a little while paused, then the song's name with the heart beside it
+// the cover filling the top of the screen edge to edge and melting into the wash like the android app, then the song's name with the heart beside it
 #[allow(clippy::too_many_arguments)]
-fn cover_view(shell: &mut Shell, ui: &mut Ui, scene: &mut Scene, text_system: &mut TextSystem, w: f32, from_y: f32, controls_y: f32, shown: f32) {
+fn cover_view(shell: &mut Shell, ui: &mut Ui, scene: &mut Scene, text_system: &mut TextSystem, w: f32, controls_y: f32, shown: f32) {
     let anim = animations_enabled(&shell.settings);
     let title_y = controls_y - 8.0 - TITLE_H;
-    let room = (title_y - 20.0 - from_y).max(80.0);
-    let side = (w - SIDE * 2.0).min(room);
-    let (x, y) = ((w - side) * 0.5, from_y + (room - side) * 0.5);
-    let rest = if shell.playing() || shell.current.is_none() { 1.0 } else { 0.88 };
-    let settle = ui.anim(id("fpp-cover-size"), rest, if anim { 0.5 } else { 0.0 }, Curve::Ios);
-    let k = settle * (0.94 + 0.06 * shown);
-    let rect = Rect::new(x + side * (1.0 - k) * 0.5, y + side * (1.0 - k) * 0.5, side * k, side * k);
+    // a square a little wider than the screen, so a tall phone shows more of it, and never so big the song's name sits on it
+    let side = (title_y + 24.0).min(w * 1.3).max(w);
+    let rect = Rect::new((w - side) * 0.5, 0.0, side, side);
 
     let url = shell.current.as_ref().map(|song| song.thumbnail.clone()).unwrap_or_default();
     let song_key = shell.current.as_ref().map(|s| s.id.clone()).unwrap_or_default();
@@ -155,16 +151,17 @@ fn cover_view(shell: &mut Shell, ui: &mut Ui, scene: &mut Scene, text_system: &m
     let live = shell.yt_video_image.or(shell.canvas_image);
     let live_fade = ui.flag(sub(id("fpp-canvas-fade"), id(&song_key)), live.is_some(), if anim { 0.45 } else { 0.0 });
     scene.push_opacity(shown);
-    scene.soft(rect.translate(0.0, 16.0), 18.0, 36.0, Color::BLACK.with_alpha(0.5));
-    if still.gap() > 0.001 && live.is_none() {
-        scene.fill(rect, 16.0, SURFACE);
-    }
+    scene.push_layer(Layer::new(Rect::new(0.0, 0.0, w, side)).mask(Mask::linear((0.0, side * 0.68), (0.0, side), 1.0, 0.0).eased()));
     if live_fade < 0.999 {
-        still.draw(scene, rect, 16.0, 1.0);
+        still.draw(scene, rect, 0.0, 1.0);
     }
     if let Some(cv) = live.filter(|_| live_fade > 0.001) {
-        scene.image(cv, rect, 16.0, live_fade);
+        scene.image(cv, rect, 0.0, live_fade);
     }
+    scene.pop_layer();
+    // the clock and the handle stay readable over a bright cover
+    let brow = Rect::new(0.0, 0.0, w, 110.0);
+    scene.fill(brow, 0.0, Fill::Linear { from: (0.0, 0.0), to: (0.0, brow.h), start: Color::BLACK.with_alpha(0.45), end: Color::TRANSPARENT });
     scene.pop_opacity();
 
     let (title, artist) = match &shell.current {

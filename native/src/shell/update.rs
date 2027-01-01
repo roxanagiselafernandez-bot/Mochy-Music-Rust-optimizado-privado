@@ -102,9 +102,27 @@ impl Shell {
         }
     }
 
+    // android tried to put the update in place and couldn't
+    #[cfg(target_os = "android")]
+    pub(crate) fn update_refused(&mut self, why: String) {
+        crate::diag::log(&format!("the update didn't go in: {why}"));
+        self.alert = Some(Alert::problem("The update needs a hand", "Couldn't put the new version in place.", vec![AlertAction::Dismiss]));
+    }
+
     // downloads the update, then puts it in place and restarts into it
     pub(crate) fn install_update(&mut self) {
         if let Some(prepared) = self.update.ready.take() {
+            // android asks the person, puts it in place and closes the app by itself
+            #[cfg(target_os = "android")]
+            {
+                let asked = crate::android::install(&prepared.path);
+                self.update.ready = Some(prepared);
+                if let Err(message) = asked {
+                    self.update.note = Some(message.clone());
+                    self.alert = Some(Alert::problem("The update needs a hand", message, vec![AlertAction::Dismiss]));
+                }
+            }
+            #[cfg(not(target_os = "android"))]
             match mochy_core::updater::install(&prepared) {
                 Ok(()) => self.window_request = Some(super::WindowRequest::Quit),
                 Err(message) => {

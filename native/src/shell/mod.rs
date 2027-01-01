@@ -29,7 +29,7 @@ mod queue;
 mod remote;
 pub(crate) mod romanize;
 mod settings;
-#[cfg(target_os = "windows")]
+#[cfg(any(target_os = "windows", target_os = "android"))]
 mod smtc_bridge;
 mod settings_integrations;
 mod settings_modules;
@@ -255,7 +255,7 @@ pub struct Shell {
     images: Images,
     #[cfg(any(target_os = "linux", target_os = "macos"))]
     mpris: mpris_bridge::MprisState,
-    #[cfg(target_os = "windows")]
+    #[cfg(any(target_os = "windows", target_os = "android"))]
     smtc: smtc_bridge::SmtcState,
     #[cfg(any(target_os = "linux", windows))]
     tray: tray_bridge::TrayState,
@@ -331,7 +331,7 @@ impl Shell {
             shuffle: false,
             repeat: false,
             mac: cfg!(target_os = "macos"),
-            phone: cfg!(target_os = "ios"),
+            phone: crate::system::MOBILE,
             insets: Insets::default(),
             window_request: None,
             maximized: false,
@@ -440,7 +440,7 @@ impl Shell {
             images: Images::default(),
             #[cfg(any(target_os = "linux", target_os = "macos"))]
             mpris: mpris_bridge::MprisState::default(),
-            #[cfg(target_os = "windows")]
+            #[cfg(any(target_os = "windows", target_os = "android"))]
             smtc: smtc_bridge::SmtcState::default(),
             #[cfg(any(target_os = "linux", windows))]
             tray: tray_bridge::TrayState::default(),
@@ -574,7 +574,7 @@ impl Shell {
         self.poll_mpris();
         #[cfg(any(target_os = "linux", windows))]
         self.poll_tray();
-        #[cfg(target_os = "windows")]
+        #[cfg(any(target_os = "windows", target_os = "android"))]
         self.poll_smtc();
         // compile the full player's warp and lyrics bloom shaders only once they're actually needed
         if self.warp.is_none() && (self.full_open || self.full_progress.is_some()) {
@@ -941,7 +941,7 @@ impl Shell {
         self.poll_mpris();
         #[cfg(any(target_os = "linux", windows))]
         self.poll_tray();
-        #[cfg(target_os = "windows")]
+        #[cfg(any(target_os = "windows", target_os = "android"))]
         self.poll_smtc();
         let replies: Vec<Reply> = self.backend.replies().collect();
         for reply in replies {
@@ -955,7 +955,7 @@ impl Shell {
         self.sync_mpris();
         #[cfg(any(target_os = "linux", windows))]
         self.sync_tray();
-        #[cfg(target_os = "windows")]
+        #[cfg(any(target_os = "windows", target_os = "android"))]
         self.sync_smtc();
     }
 
@@ -1489,7 +1489,7 @@ impl Shell {
         self.sync_mpris();
         #[cfg(any(target_os = "linux", windows))]
         self.sync_tray();
-        #[cfg(target_os = "windows")]
+        #[cfg(any(target_os = "windows", target_os = "android"))]
         self.sync_smtc();
     }
 
@@ -1646,6 +1646,8 @@ impl Shell {
         } else if self.tab == Tab::Local && self.local.step_back() {
         } else if self.library.picker_open() {
             self.library.close_picker();
+        } else if self.phone && self.tab != Tab::Home {
+            self.tab = Tab::Home;
         } else {
             return false;
         }

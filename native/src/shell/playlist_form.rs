@@ -161,7 +161,7 @@ pub(super) fn draw(shell: &mut Shell, ui: &mut Ui, scene: &mut Scene, text_syste
     let picture = form.picture.as_ref().map(|p| p.to_string_lossy().into_owned()).or_else(|| form.existing_picture.clone());
 
     scrim(ui, scene, text_system, id("pf-scrim"), open, w, h);
-    let strip_w = WIDTH - PAD * 2.0;
+    let strip_w = WIDTH.min(w - 16.0) - PAD * 2.0;
     let slide = ui.anim(id("pf-slide"), strip_w * 0.5 - CARD * 0.5 - card as f32 * (CARD + CARD_GAP), 0.32, Curve::Ios);
     let mut covers = shell.covers(scale);
     let mut strip = row().gap(CARD_GAP).offset(slide, 0.0);
@@ -220,6 +220,6 @@ pub(super) fn draw(shell: &mut Shell, ui: &mut Ui, scene: &mut Scene, text_syste
             row().h(IMPORT_H).pad(10.0, 0.0, 0.0, 0.0).justify_center().child(super::settings::action_pill(ui, id("pf-import"), "Import from Spotify, YouTube or a CSV", false, false))
         });
     let height = if can_import { HEIGHT + IMPORT_H } else { HEIGHT };
-    let rect = Rect::new(((w - WIDTH) * 0.5).max(16.0), ((h - height) * 0.5).max(16.0), WIDTH, height);
-    ui.render(scene, text_system, panel(id("pf-panel"), open, 0.0, WIDTH, height, PAD, blur_enabled(&shell.settings)).child(body), rect);
+    let rect = super::phone::dialog(shell, Rect::new(((w - WIDTH) * 0.5).max(16.0), ((h - height) * 0.5).max(16.0), WIDTH, height), w);
+    ui.render(scene, text_system, panel(id("pf-panel"), open, 0.0, rect.w, height, PAD, blur_enabled(&shell.settings)).child(body), rect);
 }

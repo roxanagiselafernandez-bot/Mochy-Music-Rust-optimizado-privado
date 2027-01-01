@@ -62,6 +62,15 @@ fn open_windows(url: &str) -> bool {
     result > 32
 }
 
+// android only opens links through java, which the app hands over at the start
+#[cfg(target_os = "android")]
+static OPENER: std::sync::OnceLock<fn(&str) -> bool> = std::sync::OnceLock::new();
+
+#[cfg(target_os = "android")]
+pub fn set_opener(open: fn(&str) -> bool) {
+    let _ = OPENER.set(open);
+}
+
 // opens a link in the person's own browser
 pub fn open_in_browser(url: &str) -> bool {
     if !is_web_url(url) {
@@ -75,7 +84,11 @@ pub fn open_in_browser(url: &str) -> bool {
     {
         open_windows(url)
     }
-    #[cfg(all(unix, not(target_os = "macos")))]
+    #[cfg(target_os = "android")]
+    {
+        OPENER.get().is_some_and(|open| open(url))
+    }
+    #[cfg(all(unix, not(any(target_os = "macos", target_os = "android"))))]
     {
         std::process::Command::new("xdg-open").arg(url).spawn().is_ok()
     }

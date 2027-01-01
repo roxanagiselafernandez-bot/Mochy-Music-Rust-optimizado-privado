@@ -16,6 +16,8 @@ mod mcp;
 mod mpris;
 mod pages;
 mod shell;
+#[cfg(target_os = "android")]
+mod android;
 #[cfg(target_os = "windows")]
 mod smtc;
 mod system;
@@ -184,11 +186,7 @@ pub fn run() {
 #[no_mangle]
 fn android_main(app: winit::platform::android::activity::AndroidApp) {
     use winit::platform::android::EventLoopBuilderExtAndroid;
-    if let Some(dir) = app.internal_data_path() {
-        std::env::set_var("MOCHY_DATA_DIR", &dir);
-        std::env::set_var("TMPDIR", dir.join("cache"));
-        let _ = std::fs::create_dir_all(dir.join("cache"));
-    }
+    android::prepare(&app);
     diag::init();
     run_window(EventLoop::with_user_event().with_android_app(app).build(), gfx::GpuPrefs::default());
 }
@@ -336,6 +334,8 @@ impl ApplicationHandler for App {
                 let _ = p.send_event(());
             }
         });
+        #[cfg(target_os = "android")]
+        android::set_wake(wake.clone());
         match Running::open(event_loop, wake, &self.gpu_prefs) {
             Ok(r) => self.running = Some(r),
             Err(e) => {
@@ -509,6 +509,17 @@ impl ApplicationHandler for App {
                         r.dirty = true;
                         return;
                     }
+                }
+                // android's back button, first out of a text field, then back through the app, and from the start page out of sight
+                #[cfg(target_os = "android")]
+                if event.logical_key == Key::Named(NamedKey::BrowserBack) {
+                    if r.ui.has_focus() {
+                        r.ui.blur();
+                    } else if !r.shell.shortcut("escape", false, false) {
+                        android::leave();
+                    }
+                    r.dirty = true;
+                    return;
                 }
                 // media keys work even while typing in a field, like they do in every other player
                 if let Some(media) = media_shortcut(&event.logical_key) {
@@ -824,6 +835,12 @@ impl Running {
             shell.start_smtc(window_hwnd(&window));
             shell
         };
+        #[cfg(target_os = "android")]
+        let shell = {
+            let mut shell = shell;
+            shell.start_smtc(Some(std::ptr::null_mut()));
+            shell
+        };
         Ok(Self {
             window: Some(window),
             surface: Some(surface),
@@ -1036,11 +1053,37 @@ impl Running {
         }
     }
 
+    // types what android's keyboard wrote since the last frame
+    #[cfg(target_os = "android")]
+    fn take_keyboard(&mut self) {
+        if let Some(why) = android::take_problem() {
+            self.shell.update_refused(why);
+        }
+        if android::take_keyboard_gone() {
+            self.ui.blur();
+        }
+        if !self.ui.has_focus() {
+            return;
+        }
+        if let Some((back, text, enter)) = android::take_typed() {
+            self.ui.input.backspace = back > 0;
+            self.ui.input.backspaces = back;
+            self.ui.input.typed.push_str(&text);
+            self.ui.input.enter = enter;
+            self.blur_after_frame = enter;
+        }
+        // an enter and what came after it are told apart by a frame each
+        self.dirty |= android::has_typed();
+    }
+
     // keeps the operating system's input method enabled while a text field has focus
     fn sync_ime(&mut self, window: &Window) {
         let wanted = self.ui.has_focus();
         if wanted != self.keyboard_up {
             self.keyboard_up = wanted;
+            #[cfg(target_os = "android")]
+            android::keyboard(wanted);
+            #[cfg(not(target_os = "android"))]
             window.set_ime_allowed(wanted);
         }
     }
@@ -1158,6 +1201,8 @@ impl Running {
         let (lw, lh) = (size.width as f32 / scale, size.height as f32 / scale);
         self.shell.insets = safe_insets(&window);
         self.glide(dt);
+        #[cfg(target_os = "android")]
+        self.take_keyboard();
         self.scene.begin(lw, lh, scale);
         self.ui.begin(time, dt);
         self.shell.frame(&mut self.ui, &mut self.scene, &mut self.text, time);
@@ -1558,7 +1603,14 @@ fn safe_insets(window: &Window) -> shell::Insets {
     }
 }
 
-#[cfg(not(target_os = "ios"))]
+#[cfg(target_os = "android")]
+fn safe_insets(window: &Window) -> shell::Insets {
+    let scale = window.scale_factor() as f32;
+    let [left, top, right, bottom] = android::insets().map(|px| px / scale);
+    shell::Insets { top, left, right, bottom }
+}
+
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
 fn safe_insets(_window: &Window) -> shell::Insets {
     shell::Insets::default()
 }

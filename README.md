@@ -38,6 +38,8 @@
 </p>
 </div>
 
+> **Android (sin probar):** hay una primera versión para celulares en [Releases](https://github.com/roxanagiselafernandez-bot/Mochy-Music-Rust-optimizado-privado/releases). Todavía no se probó en ningún teléfono, así que puede fallar. Se arma con `scripts/build-android.sh`.
+
 # Desktop version development is paused until version 11 of the main app is released
 > [!WARNING]
 > Mochy Desktop is still in alpha, expect some bugs! Reporting them helps a lot.

@@ -213,8 +213,8 @@ pub(super) fn draw(shell: &mut Shell, ui: &mut Ui, scene: &mut Scene, text_syste
 
     let height = PAD * 2.0 + FIELD_H + 8.0 + list.len() as f32 * ROW_H;
     scrim(ui, scene, text_system, id("pal-scrim"), open, w, h);
-    let rect = Rect::new(((w - WIDTH) * 0.5).max(16.0), (h * 0.16).max(16.0), WIDTH, height);
-    ui.render(scene, text_system, panel(id("pal-panel"), open, 0.0, WIDTH, height, PAD, blur_enabled(&shell.settings)).child(col().w_full().child(field).child(rows)), rect);
+    let rect = super::phone::dialog(shell, Rect::new(((w - WIDTH) * 0.5).max(16.0), (h * 0.16).max(16.0), WIDTH, height), w);
+    ui.render(scene, text_system, panel(id("pal-panel"), open, 0.0, rect.w, height, PAD, blur_enabled(&shell.settings)).child(col().w_full().child(field).child(rows)), rect);
 }
 
 #[cfg(test)]

@@ -973,7 +973,7 @@ fn draw_importer(shell: &mut Shell, ui: &mut Ui, scene: &mut Scene, text_system:
     }
 
     let (h_a, h_y) = stagger(age, 0.04, 0.55, 18.0, anim);
-    let left_x = (full.w * 0.065).clamp(48.0, 92.0);
+    let left_x = if full.w < 600.0 { 24.0 } else { (full.w * 0.065).clamp(48.0, 92.0) };
 
     let crumb = breadcrumb(ui, &[("mochy onboarding", Some(id("ob-crumb-root"))), ("Importer", None)]);
 
@@ -1106,7 +1106,7 @@ fn draw_profile(shell: &mut Shell, ui: &mut Ui, scene: &mut Scene, text_system: 
     let (h1_a, h1_y) = stagger(age, 0.04, 0.55, 18.0, anim);
     let (h2_a, h2_y) = stagger(age, 0.12, 0.55, 14.0, anim);
     let (card_a, card_y) = stagger(age, 0.22, 0.62, 26.0, anim);
-    let left_x = (full.w * 0.065).clamp(48.0, 92.0);
+    let left_x = if full.w < 600.0 { 24.0 } else { (full.w * 0.065).clamp(48.0, 92.0) };
 
     let crumb = breadcrumb(
         ui,
@@ -1141,7 +1141,7 @@ fn draw_profile(shell: &mut Shell, ui: &mut Ui, scene: &mut Scene, text_system: 
     };
 
     let card = col()
-        .w(490.0)
+        .w(490.0_f32.min(full.w - left_x * 2.0))
         .pad(44.0, 42.0, 44.0, 42.0)
         .gap(32.0)
         .radius(34.0)
